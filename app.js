@@ -3930,9 +3930,10 @@
     '貿易': { field: 'industry', metrics: ['export', 'import'] },
     'その他': { field: 'other', metrics: AI_ALL_METRICS }
   };
-  const GEM_KEY = 'wn-gemini-key', GEM_MODEL = 'wn-gemini-model', GEM_LIST = 'wn-gemini-models';
-  const GEM_DEFAULT_MODEL = 'gemini-2.5-flash';
-  const GEM_PRESETS = ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.5-flash-lite'];
+  const GEM_KEY = 'wn-gemini-key', GEM_MODEL = 'wn-gemini-model', GEM_LIST = 'wn-gemini-models', GEM_SEARCH = 'wn-gemini-search';
+  // 無料枠で使えるモデルだけを扱う（Google検索による裏取りは有料枠のみなので、既定はオフ）
+  const GEM_DEFAULT_MODEL = 'gemini-3.6-flash';
+  const GEM_PRESETS = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
   const gemGet = k => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
   const gemSet = (k, v) => { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch { /* noop */ } };
 
@@ -3960,6 +3961,7 @@
     sel.value = cur;
     $('gemini-model-custom').classList.add('hidden');
     $('gemini-key').value = gemGet(GEM_KEY);
+    $('gemini-search').checked = gemGet(GEM_SEARCH) === '1';
   }
   function geminiStatus(msg) { const el = $('gemini-status'); if (el) el.textContent = msg || ''; }
   function chosenGeminiModel() {
@@ -3990,7 +3992,7 @@
         (j.models || []).forEach(m => {
           const n = String(m.name || '').replace(/^models\//, '');
           if (!/^gemini/.test(n)) return;
-          if (/embedding|aqa|imagen|tts|image|live|audio|robotics|computer-use|learnlm/i.test(n)) return;
+          if (!/flash/i.test(n) || /pro|embedding|aqa|imagen|tts|image|live|audio|transcribe|translate|robotics|computer-use|learnlm/i.test(n)) return;   // 無料のflash系だけ
           if (m.supportedGenerationMethods && !m.supportedGenerationMethods.includes('generateContent')) return;
           names.push(n);
         });
@@ -4025,6 +4027,7 @@
     if (!model) { geminiStatus('モデルを選ぶか入力してください'); return; }
     gemSet(GEM_KEY, key);
     gemSet(GEM_MODEL, model);
+    gemSet(GEM_SEARCH, $('gemini-search').checked ? '1' : '');
     renderGeminiSettings();
     if (!key) { geminiStatus('保存しました（キーは未設定です）'); return; }
     geminiStatus('保存しました。キーを確認しています…');
@@ -4109,7 +4112,7 @@
       }
       aiPreviewPayload = data;
       renderAiPreview(data);
-      status.textContent = (grounded ? 'Google検索で確認した結果です。' : '検索なしで取得しました（モデルの知識のみ。数値は特に要確認）。')
+      status.textContent = (grounded ? 'Google検索で確認した結果です。' : 'Google検索なし（無料枠）で取得しました。モデルの知識に基づくので、数値は出典で確かめてください。')
         + 'プレビューを確認して「世界統計に追加」を押してください。';
       $('ai-preview')?.classList.remove('hidden');
     } catch (e) {
@@ -4120,15 +4123,18 @@
     }
   }
 
-  function buildAiPrompt({ cat, item, metric }) {
+  function buildAiPrompt({ cat, item, metric, grounded }) {
     const y = new Date().getFullYear();
-    return `あなたは統計データ調査アシスタントです。Google検索で公的統計の最新データを確認し、世界ランキングを作ってください。
-架空の数値や推測で埋めた数値は禁止です。確認できない国は含めないでください。
+    const how = grounded
+      ? 'Google検索で公的統計の最新データを確認し、世界ランキングを作ってください。'
+      : '検索はできません。あなたが確実に知っている公的統計（FAOSTAT、USGS、IEA、World Bank など）の数値だけで世界ランキングを作ってください。';
+    return `あなたは統計データ調査アシスタントです。${how}
+架空の数値や推測で埋めた数値は禁止です。確信が持てない国は含めないでください。
 
 カテゴリ: ${cat}
 品目: ${item}
 統計の種類: ${METRIC_JA[metric]}
-対象年: 公表されている最新の年。現在は${y}年なので、${y - 4}年より古いデータは使わないでください。全ての国で年と出典をそろえてください。
+対象年: ${grounded ? '公表されている最新の年' : 'あなたが確認できる最新の年'}。現在は${y}年なので、${y - 4}年より古いデータは使わないでください（該当が無ければ ranks を空配列に）。全ての国で年と出典をそろえてください。
 取得する順位: 1位から${AI_RANK_FETCH}位まで（値の大きい順）。
 
 出典の優先: FAOSTAT, UN Comtrade, World Bank, USGS, IEA, EIA, 各国統計局など。
@@ -4174,20 +4180,22 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     const apiKey = gemGet(GEM_KEY) || cfg.apiKey || '';
     const model = (gemGet(GEM_MODEL) || cfg.model || GEM_DEFAULT_MODEL).replace(/^models\//, '');
     const proxy = cfg.proxyUrl || (window.WN_FIREBASE && window.WN_FIREBASE.geminiProxyUrl);
-    const prompt = buildAiPrompt({ cat, item, metric });
+    const useSearch = gemGet(GEM_SEARCH) === '1';
+    const prompt = buildAiPrompt({ cat, item, metric, grounded: useSearch && !!apiKey });
 
     let text = '', grounded = false;
     if (apiKey) {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
       const headers = { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey };
       const base = { contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0.1, maxOutputTokens: 8192 } };
-      let res = await postGemini(url, headers, { ...base, tools: [{ google_search: {} }] }, 120000);
-      if (res.ok) grounded = true;
+      let res = await postGemini(url, headers, useSearch ? { ...base, tools: [{ google_search: {} }] } : base, 120000);
+      if (res.ok) grounded = useSearch;
+      else if (!useSearch) throw new Error(geminiErrorText(res.status, await res.text()));
       else {
         const err = await res.text();
         const fatal = res.status === 401 || /API key not valid|API_KEY_INVALID/i.test(err) || (res.status === 404 && /models\//.test(err) && !/tool|search|ground/i.test(err));
         if (fatal) throw new Error(geminiErrorText(res.status, err));
-        // 検索ツールが使えないモデル／無料枠では、検索なしで再試行する
+        // 検索ツールが使えない（無料枠など）場合は、検索なしで再試行する
         res = await postGemini(url, headers, base, 120000);
         if (!res.ok) throw new Error(geminiErrorText(res.status, await res.text()));
       }
@@ -4420,11 +4428,11 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     if (!q) return;
     const ranks = (q.block && Array.isArray(q.block.ranks)) ? q.block.ranks : [];
     const sorted = [...ranks].sort((a, b) => (a.rank || 999) - (b.rank || 999));
-    // 表形式は上位表示用、地図は全件で相対階級
+    // 表形式は統計と同じ10位まで、地図は11〜30位も含めた全件で相対階級
 
     if (st.qMode === 'map') {
       // 地図形式：数値表なし・シートなし。値の相対階級で色分け＋フローティングボタンのみ
-      try { applyQuizMapMode(ranks); } catch (e) { console.warn(e); }
+      try { applyQuizMapMode(ranks.concat((q.block && Array.isArray(q.block.tail)) ? q.block.tail : [])); } catch (e) { console.warn(e); }   // 地図の相対階級は11〜30位（tail）も含めて決める
       const panel = $('quiz-panel');
       if (panel) panel.classList.add('hidden');
       const fl = $('quiz-float');

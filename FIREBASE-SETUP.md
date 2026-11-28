@@ -53,7 +53,7 @@ Cloud Functions などでキーをサーバー側に持つプロキシを用意�
 ```js
 window.WN_GEMINI = {
   proxyUrl: "https://YOUR_REGION-world-notes-321ad.cloudfunctions.net/geminiStats",
-  model: "gemini-2.5-flash"
+  model: "gemini-3.6-flash"
 };
 ```
 
@@ -62,7 +62,7 @@ window.WN_GEMINI = {
 ```js
 window.WN_GEMINI = {
   apiKey: "あなたのGemini APIキー",
-  model: "gemini-2.5-flash"
+  model: "gemini-3.6-flash"
 };
 ```
 

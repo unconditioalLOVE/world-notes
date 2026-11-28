@@ -367,14 +367,15 @@
           <input type="password" id="gemini-key" autocomplete="off" spellcheck="false" placeholder="AIza…" />
           <label for="gemini-model" class="sub-label">モデル</label>
           <select id="gemini-model"></select>
-          <input type="text" id="gemini-model-custom" class="hidden" autocomplete="off" spellcheck="false" placeholder="モデル名（例：gemini-2.5-flash）" />
+          <input type="text" id="gemini-model-custom" class="hidden" autocomplete="off" spellcheck="false" placeholder="モデル名（例：gemini-3.6-flash）" />
+          <label class="cv-check sub-label"><input type="checkbox" id="gemini-search" />Google検索で裏取りする（有料枠のみ。無料枠ではオフのまま）</label>
           <div class="btn-row">
             <button id="btn-gemini-save" class="primary-btn" type="button">保存</button>
             <button id="btn-gemini-models" class="chip-btn" type="button">モデル一覧を取得</button>
             <button id="btn-gemini-clear" class="danger-btn" type="button">キーを削除</button>
           </div>
           <p id="gemini-status" class="note"></p>
-          <p class="note">キーはこの端末のブラウザにだけ保存します。クラウド同期・バックアップには含まれません。キーは https://aistudio.google.com/apikey で取得できます。</p>
+          <p class="note">キーはこの端末のブラウザにだけ保存します。クラウド同期・バックアップには含まれません。無料枠で使えるflash系モデルだけを選べます。キーは https://aistudio.google.com/apikey で取得できます。</p>
         </div>
         <div class="memo-section">
           <label>バックアップ</label>
