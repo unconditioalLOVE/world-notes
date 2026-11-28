@@ -361,6 +361,21 @@
             </div>
           </div>
         </div>
+        <div class="memo-section" id="gemini-settings">
+          <label>Gemini AI設定（世界統計のAI入力）</label>
+          <label for="gemini-key" class="sub-label">APIキー</label>
+          <input type="password" id="gemini-key" autocomplete="off" spellcheck="false" placeholder="AIza…" />
+          <label for="gemini-model" class="sub-label">モデル</label>
+          <select id="gemini-model"></select>
+          <input type="text" id="gemini-model-custom" class="hidden" autocomplete="off" spellcheck="false" placeholder="モデル名（例：gemini-2.5-flash）" />
+          <div class="btn-row">
+            <button id="btn-gemini-save" class="primary-btn" type="button">保存</button>
+            <button id="btn-gemini-models" class="chip-btn" type="button">モデル一覧を取得</button>
+            <button id="btn-gemini-clear" class="danger-btn" type="button">キーを削除</button>
+          </div>
+          <p id="gemini-status" class="note"></p>
+          <p class="note">キーはこの端末のブラウザにだけ保存します。クラウド同期・バックアップには含まれません。キーは https://aistudio.google.com/apikey で取得できます。</p>
+        </div>
         <div class="memo-section">
           <label>バックアップ</label>
           <div class="btn-row">
@@ -419,31 +434,23 @@
           <div class="memo-section">
             <label for="ai-cat">カテゴリー</label>
             <select id="ai-cat">
-              <option value="農業">農業</option>
+              <option value="農作物">農作物</option>
               <option value="畜産業">畜産業</option>
               <option value="水産業">水産業</option>
               <option value="鉱工業">鉱工業</option>
               <option value="エネルギー">エネルギー</option>
               <option value="貿易">貿易</option>
-              <option value="人口・社会">人口・社会</option>
               <option value="その他">その他</option>
             </select>
           </div>
           <div class="memo-section"><label for="ai-item">品目</label><input id="ai-item" type="text" placeholder="例：天然ゴム、コーヒー豆" /></div>
-          <div class="memo-section"><label for="ai-detail">品種・詳細（任意）</label><input id="ai-detail" type="text" placeholder="例：アラビカ種、全品種" /></div>
           <div class="memo-section">
-            <label>統計の種類（複数可）</label>
-            <div id="ai-metrics" class="st-checks">
-              <label class="cv-check"><input type="checkbox" value="生産量" checked />生産量</label>
-              <label class="cv-check"><input type="checkbox" value="輸出量" />輸出量</label>
-              <label class="cv-check"><input type="checkbox" value="輸入量" />輸入量</label>
-              <label class="cv-check"><input type="checkbox" value="消費量" />消費量</label>
-              <label class="cv-check"><input type="checkbox" value="埋蔵量" />埋蔵量</label>
-            </div>
+            <label>統計の種類</label>
+            <div id="ai-metrics" class="seg st-metricseg" role="radiogroup"></div>
           </div>
-          <div class="memo-section"><label for="ai-year">対象年</label><input id="ai-year" type="text" placeholder="最新の公表年" /></div>
           <div class="rk-submit">
             <button id="btn-ai-fetch" class="primary-btn" type="button">データを取得</button>
+            <p id="ai-keywarn" class="note hidden">Gemini APIキーが未設定です。画面下の「アカウント」から設定してください。</p>
             <p class="note">AIの回答は誤ることがあります。追加する前に出典で数値を確かめてください。</p>
             <p id="ai-status" class="note"></p>
           </div>

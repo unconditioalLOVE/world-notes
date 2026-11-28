@@ -3595,6 +3595,11 @@
           ranks: (Array.isArray(b.ranks) ? b.ranks : []).filter(r => r && r.countryKey)
             .map(r => ({ countryKey: str(r.countryKey), value: str(r.value), rank: parseInt(r.rank, 10) || null }))
         };
+        // AIが取得した11〜30位（クイズの相対区分用。画面には出さない）
+        if (Array.isArray(b.tail) && b.tail.length) {
+          out.data[id][m.id].tail = b.tail.filter(r => r && r.countryKey)
+            .map(r => ({ countryKey: str(r.countryKey), value: str(r.value), rank: parseInt(r.rank, 10) || null }));
+        }
       });
     });
     return out;
@@ -3897,9 +3902,171 @@
     $('btn-ai-fetch')?.addEventListener('click', () => fetchStatsWithAi(false));
     $('btn-ai-refetch')?.addEventListener('click', () => fetchStatsWithAi(true));
     $('btn-ai-apply')?.addEventListener('click', applyAiStatsPreview);
+    $('ai-cat')?.addEventListener('change', renderAiMetrics);
+    $('ai-metrics')?.addEventListener('click', ev => {
+      const b = ev.target.closest('button[data-metric]');
+      if (!b) return;
+      aiMetric = b.dataset.metric;
+      renderAiMetrics();
+    });
+    bindGeminiSettings();
   }
 
+  /* =========================================================
+   * AIによる世界統計の入力（Gemini）
+   *  - APIキー／モデルは「アカウント」画面で設定（この端末の localStorage のみ。同期・バックアップに含めない）
+   *  - AIには1位〜30位まで取得させ、世界統計には1〜10位を反映、11〜30位は block.tail に保存（クイズの相対区分用）
+   * ======================================================= */
+  const AI_RANK_FETCH = 30;
+  const AI_RANK_STATS = 10;
+  const AI_ALL_METRICS = ['production', 'export', 'import', 'consumption', 'reserves'];
+  const AI_TRADE_METRICS = ['production', 'export', 'import', 'consumption'];   // 埋蔵量は不適
+  const AI_CATS = {
+    '農作物': { field: 'crop', metrics: AI_TRADE_METRICS },
+    '畜産業': { field: 'livestock', metrics: AI_TRADE_METRICS },
+    '水産業': { field: 'other', metrics: AI_TRADE_METRICS },
+    '鉱工業': { field: 'mineral', metrics: AI_ALL_METRICS },
+    'エネルギー': { field: 'mineral', metrics: AI_ALL_METRICS },
+    '貿易': { field: 'industry', metrics: ['export', 'import'] },
+    'その他': { field: 'other', metrics: AI_ALL_METRICS }
+  };
+  const GEM_KEY = 'wn-gemini-key', GEM_MODEL = 'wn-gemini-model', GEM_LIST = 'wn-gemini-models';
+  const GEM_DEFAULT_MODEL = 'gemini-2.5-flash';
+  const GEM_PRESETS = ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.5-flash-lite'];
+  const gemGet = k => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
+  const gemSet = (k, v) => { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch { /* noop */ } };
+
   let aiPreviewPayload = null;
+  let aiMetric = 'production';
+
+  /* ---------- 設定（アカウント画面） ---------- */
+  function geminiModelList() {
+    let list = [];
+    try { list = JSON.parse(gemGet(GEM_LIST) || '[]'); } catch { list = []; }
+    if (!Array.isArray(list) || !list.length) list = GEM_PRESETS.slice();
+    const cur = gemGet(GEM_MODEL);
+    if (cur && !list.includes(cur)) list.unshift(cur);
+    return list;
+  }
+  function renderGeminiSettings() {
+    const sel = $('gemini-model');
+    if (!sel) return;
+    const cur = gemGet(GEM_MODEL) || GEM_DEFAULT_MODEL;
+    sel.innerHTML = '';
+    const list = geminiModelList();
+    if (!list.includes(cur)) list.unshift(cur);
+    list.forEach(m => sel.append(h('option', { value: m }, m)));
+    sel.append(h('option', { value: '__custom' }, 'その他（手入力）'));
+    sel.value = cur;
+    $('gemini-model-custom').classList.add('hidden');
+    $('gemini-key').value = gemGet(GEM_KEY);
+  }
+  function geminiStatus(msg) { const el = $('gemini-status'); if (el) el.textContent = msg || ''; }
+  function chosenGeminiModel() {
+    const sel = $('gemini-model');
+    if (sel.value === '__custom') return ($('gemini-model-custom').value || '').trim().replace(/^models\//, '');
+    return sel.value;
+  }
+  function geminiErrorText(status, body) {
+    let msg = '';
+    try { msg = JSON.parse(body).error.message || ''; } catch { msg = String(body || '').slice(0, 160); }
+    if (/API key not valid|API_KEY_INVALID/i.test(msg)) return 'APIキーが正しくありません（アカウント画面で確認してください）';
+    if (status === 404) return 'モデルが見つかりません。アカウント画面でモデルを選び直してください（' + msg.slice(0, 100) + '）';
+    if (status === 429) return '利用上限に達しました。しばらく待つか、別のモデルを選んでください（' + msg.slice(0, 100) + '）';
+    if (status === 403) return 'このキーでは使えません（' + msg.slice(0, 120) + '）';
+    return 'Gemini API ' + status + ' ' + msg.slice(0, 160);
+  }
+  async function loadGeminiModels(key, quiet) {
+    key = key || gemGet(GEM_KEY);
+    if (!key) { geminiStatus('先にAPIキーを入力して保存してください'); return false; }
+    if (!quiet) geminiStatus('モデル一覧を取得中…');
+    try {
+      let token = '', names = [];
+      for (let i = 0; i < 6; i++) {
+        const url = 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=200' + (token ? '&pageToken=' + encodeURIComponent(token) : '');
+        const res = await fetch(url, { headers: { 'x-goog-api-key': key } });
+        if (!res.ok) throw new Error(geminiErrorText(res.status, await res.text()));
+        const j = await res.json();
+        (j.models || []).forEach(m => {
+          const n = String(m.name || '').replace(/^models\//, '');
+          if (!/^gemini/.test(n)) return;
+          if (/embedding|aqa|imagen|tts|image|live|audio|robotics|computer-use|learnlm/i.test(n)) return;
+          if (m.supportedGenerationMethods && !m.supportedGenerationMethods.includes('generateContent')) return;
+          names.push(n);
+        });
+        token = j.nextPageToken || '';
+        if (!token) break;
+      }
+      names = [...new Set(names)].sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
+      if (!names.length) throw new Error('使えるモデルが見つかりませんでした');
+      gemSet(GEM_LIST, JSON.stringify(names));
+      const cur = gemGet(GEM_MODEL);
+      if (!cur) {
+        const pick = names.find(n => /flash/.test(n) && !/lite|preview|exp/.test(n)) || names[0];
+        gemSet(GEM_MODEL, pick);
+        renderGeminiSettings();
+        geminiStatus('キーは有効です。モデルを「' + pick + '」にしました（' + names.length + '件から選べます）');
+      } else if (!names.includes(cur)) {
+        renderGeminiSettings();
+        geminiStatus('キーは有効です。ただし選択中の「' + cur + '」は一覧にありません。使えない場合は選び直してください');
+      } else {
+        renderGeminiSettings();
+        geminiStatus('キーは有効です。モデル一覧を更新しました（' + names.length + '件）');
+      }
+      return true;
+    } catch (e) {
+      geminiStatus('取得に失敗しました：' + (e.message || e));
+      return false;
+    }
+  }
+  async function saveGeminiSettings() {
+    const key = ($('gemini-key').value || '').trim();
+    const model = chosenGeminiModel();
+    if (!model) { geminiStatus('モデルを選ぶか入力してください'); return; }
+    gemSet(GEM_KEY, key);
+    gemSet(GEM_MODEL, model);
+    renderGeminiSettings();
+    if (!key) { geminiStatus('保存しました（キーは未設定です）'); return; }
+    geminiStatus('保存しました。キーを確認しています…');
+    await loadGeminiModels(key, true);
+  }
+  function clearGeminiKey() {
+    if (!gemGet(GEM_KEY) && !$('gemini-key').value) { geminiStatus('キーは保存されていません'); return; }
+    if (!confirm('この端末に保存したGemini APIキーを削除しますか？')) return;
+    gemSet(GEM_KEY, '');
+    $('gemini-key').value = '';
+    geminiStatus('キーを削除しました');
+  }
+  function bindGeminiSettings() {
+    if (!$('gemini-model')) return;
+    renderGeminiSettings();
+    $('gemini-model').addEventListener('change', () => {
+      const custom = $('gemini-model').value === '__custom';
+      $('gemini-model-custom').classList.toggle('hidden', !custom);
+      if (custom) $('gemini-model-custom').focus();
+    });
+    $('btn-gemini-save').addEventListener('click', saveGeminiSettings);
+    $('btn-gemini-models').addEventListener('click', () => loadGeminiModels(($('gemini-key').value || '').trim(), false));
+    $('btn-gemini-clear').addEventListener('click', clearGeminiKey);
+  }
+
+  /* ---------- AI入力画面 ---------- */
+  function renderAiMetrics() {
+    const cat = $('ai-cat').value;
+    const allowed = (AI_CATS[cat] || AI_CATS['その他']).metrics;
+    if (!allowed.includes(aiMetric)) aiMetric = allowed[0];
+    const bar = $('ai-metrics');
+    bar.innerHTML = '';
+    allowed.forEach(id => bar.append(h('button', {
+      type: 'button', role: 'radio', 'data-metric': id,
+      'aria-checked': id === aiMetric ? 'true' : 'false',
+      class: id === aiMetric ? 'active' : ''
+    }, METRIC_JA[id])));
+  }
+  function geminiConfigured() {
+    const cfg = window.WN_GEMINI || {};
+    return !!(gemGet(GEM_KEY) || cfg.apiKey || cfg.proxyUrl || (window.WN_FIREBASE && window.WN_FIREBASE.geminiProxyUrl));
+  }
 
   function openStatsAiView() {
     if (!state.edit) return;
@@ -3908,7 +4075,8 @@
     $('ai-preview').classList.add('hidden');
     $('ai-status').textContent = '';
     aiPreviewPayload = null;
-    if (!$('ai-year').value) $('ai-year').value = String(new Date().getFullYear() - 1);
+    renderAiMetrics();
+    $('ai-keywarn').classList.toggle('hidden', geminiConfigured());
     $('stats-body').scrollTop = 0;
   }
   function closeStatsAiView() {
@@ -3917,193 +4085,210 @@
     renderStats();
   }
 
-  function mapAiCatToField(cat) {
-    if (cat === '農業') return 'crop';
-    if (cat === '畜産業') return 'livestock';
-    if (cat === '鉱工業' || cat === 'エネルギー') return 'mineral';
-    if (cat === '貿易') return 'industry';
-    return 'other';
-  }
-  function mapAiMetricToId(name) {
-    if (name.includes('輸出')) return 'export';
-    if (name.includes('輸入')) return 'import';
-    if (name.includes('消費')) return 'consumption';
-    if (name.includes('埋蔵')) return 'reserves';
-    return 'production';
-  }
-
   async function fetchStatsWithAi() {
     const item = ($('ai-item')?.value || '').trim();
     if (!item) { showToast('品目を入力してください'); return; }
     const cat = $('ai-cat')?.value || 'その他';
-    const detail = ($('ai-detail')?.value || '').trim();
-    const year = ($('ai-year')?.value || '').trim() || String(new Date().getFullYear() - 1);
-    const metrics = [...document.querySelectorAll('#ai-metrics input:checked')].map(el => el.value);
-    if (!metrics.length) { showToast('統計の種類を1つ以上選んでください'); return; }
-
+    const metric = aiMetric;
     const status = $('ai-status');
     const btn = $('btn-ai-fetch');
-    if (status) status.textContent = '取得中…（公的統計を優先して調べます）';
-    if (btn) btn.disabled = true;
+    if (!geminiConfigured()) {
+      status.textContent = 'Gemini APIキーが未設定です。「アカウント」→「Gemini AI設定」で設定してください。';
+      $('ai-keywarn').classList.remove('hidden');
+      return;
+    }
+    status.textContent = '取得中…（Google検索で最新の公的統計を確認します。30秒ほどかかることがあります）';
+    btn.disabled = true;
     $('ai-preview')?.classList.add('hidden');
     aiPreviewPayload = null;
-
     try {
-      const data = await callGeminiForStats({ cat, item, detail, metrics, year });
-      if (!data || !data.series || !data.series.length) {
-        if (status) status.textContent = '確認できるデータがありませんでした。条件を変えて再試行してください。';
+      const { data, grounded } = await callGeminiForStats({ cat, item, metric });
+      if (!data || data.ranks.length < 3) {
+        status.textContent = '確認できるデータが足りませんでした（' + (data ? data.ranks.length : 0) + '件）。品目名を変えて再試行してください。';
         return;
       }
       aiPreviewPayload = data;
       renderAiPreview(data);
-      if (status) status.textContent = 'プレビューを確認して「世界統計に追加」を押してください。';
+      status.textContent = (grounded ? 'Google検索で確認した結果です。' : '検索なしで取得しました（モデルの知識のみ。数値は特に要確認）。')
+        + 'プレビューを確認して「世界統計に追加」を押してください。';
       $('ai-preview')?.classList.remove('hidden');
     } catch (e) {
       console.error(e);
-      if (status) status.textContent = '取得に失敗しました: ' + (e.message || e);
+      status.textContent = '取得に失敗しました：' + (e.message || e);
     } finally {
-      if (btn) btn.disabled = false;
+      btn.disabled = false;
     }
   }
 
-  async function callGeminiForStats({ cat, item, detail, metrics, year }) {
-    // APIキーは公開コードに埋め込まない。firebase-config.js の WN_GEMINI かプロキシを使う
-    const cfg = window.WN_GEMINI || {};
-    const proxy = cfg.proxyUrl || (window.WN_FIREBASE && window.WN_FIREBASE.geminiProxyUrl);
-    const apiKey = cfg.apiKey; // ローカル専用 firebase-config.js にのみ記載
-    // gemini-2.0 系は提供終了しているので使わない
-    const model = cfg.model && !/^gemini-2\.0/.test(cfg.model) ? cfg.model : 'gemini-3.6-flash';
+  function buildAiPrompt({ cat, item, metric }) {
+    const y = new Date().getFullYear();
+    return `あなたは統計データ調査アシスタントです。Google検索で公的統計の最新データを確認し、世界ランキングを作ってください。
+架空の数値や推測で埋めた数値は禁止です。確認できない国は含めないでください。
 
-    const prompt = `あなたは統計データ調査アシスタントです。架空の数値を作ってはいけません。
-確認できる公的統計（FAOSTAT, UN Comtrade, World Bank, USGS, 各国統計局など）に基づくデータのみ返してください。
-確認できない項目は ranks を空配列にしてください。
-
-次の条件の世界統計を調べ、JSONのみで回答してください（説明文禁止）。
 カテゴリ: ${cat}
 品目: ${item}
-詳細: ${detail || 'なし'}
-統計種類: ${metrics.join(', ')}
-対象年の目安: ${year}
+統計の種類: ${METRIC_JA[metric]}
+対象年: 公表されている最新の年。現在は${y}年なので、${y - 4}年より古いデータは使わないでください。全ての国で年と出典をそろえてください。
+取得する順位: 1位から${AI_RANK_FETCH}位まで（値の大きい順）。
 
-形式:
+出典の優先: FAOSTAT, UN Comtrade, World Bank, USGS, IEA, EIA, 各国統計局など。
+
+JSONのみで回答してください（説明文・コードブロックは禁止）:
 {
-  "itemName": "品目名",
-  "fieldHint": "${cat}",
-  "series": [
-    {
-      "metricLabel": "生産量",
-      "unit": "単位",
-      "year": "2022",
-      "source": "出典名",
-      "sourceUrl": "https://...",
-      "ranks": [
-        { "countryKey": "CHN", "countryName": "中国", "value": "123", "estimate": false }
-      ]
-    }
+  "unit": "万トン",
+  "year": "2023",
+  "source": "出典名",
+  "sourceUrl": "https://...",
+  "ranks": [
+    { "countryKey": "CHN", "countryName": "中国", "value": "12345", "estimate": false }
   ]
 }
-countryKey は ISO 3166-1 alpha-3。value は文字列。ranks は数値の大きい順。最大15か国。`;
+- countryKey は ISO 3166-1 alpha-3（大文字3文字）
+- value は数字だけの文字列（カンマや単位は入れない）。単位は unit に日本語で書く（例：万トン、千バレル/日）
+- ranks は value の大きい順に最大${AI_RANK_FETCH}件`;
+  }
 
-    let text = '';
-    if (proxy) {
-      const res = await fetch(proxy, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt, model })
-      });
+  async function postGemini(url, headers, body, timeoutMs) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    try {
+      return await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: ctl.signal });
+    } catch (e) {
+      if (e && e.name === 'AbortError') throw new Error('時間切れです。もう一度お試しください');
+      throw new Error('通信できません（オフライン、またはブロックされています）');
+    } finally { clearTimeout(timer); }
+  }
+  function geminiTextOf(j) {
+    const c = ((j && j.candidates) || [])[0];
+    const parts = (c && c.content && c.content.parts) || [];
+    const text = parts.filter(p => !p.thought).map(p => p.text || '').join('');
+    if (!text) {
+      const block = j && j.promptFeedback && j.promptFeedback.blockReason;
+      throw new Error(block ? 'AIが回答を拒否しました（' + block + '）' : 'AIの回答が空でした（' + ((c && c.finishReason) || '不明') + '）');
+    }
+    return text;
+  }
+
+  async function callGeminiForStats({ cat, item, metric }) {
+    const cfg = window.WN_GEMINI || {};
+    const apiKey = gemGet(GEM_KEY) || cfg.apiKey || '';
+    const model = (gemGet(GEM_MODEL) || cfg.model || GEM_DEFAULT_MODEL).replace(/^models\//, '');
+    const proxy = cfg.proxyUrl || (window.WN_FIREBASE && window.WN_FIREBASE.geminiProxyUrl);
+    const prompt = buildAiPrompt({ cat, item, metric });
+
+    let text = '', grounded = false;
+    if (apiKey) {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+      const headers = { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey };
+      const base = { contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0.1, maxOutputTokens: 8192 } };
+      let res = await postGemini(url, headers, { ...base, tools: [{ google_search: {} }] }, 120000);
+      if (res.ok) grounded = true;
+      else {
+        const err = await res.text();
+        const fatal = res.status === 401 || /API key not valid|API_KEY_INVALID/i.test(err) || (res.status === 404 && /models\//.test(err) && !/tool|search|ground/i.test(err));
+        if (fatal) throw new Error(geminiErrorText(res.status, err));
+        // 検索ツールが使えないモデル／無料枠では、検索なしで再試行する
+        res = await postGemini(url, headers, base, 120000);
+        if (!res.ok) throw new Error(geminiErrorText(res.status, await res.text()));
+      }
+      text = geminiTextOf(await res.json());
+    } else if (proxy) {
+      const res = await postGemini(proxy, { 'Content-Type': 'application/json' }, { prompt, model, search: true }, 120000);
       if (!res.ok) throw new Error('プロキシエラー ' + res.status);
       const j = await res.json();
       text = j.text || j.content || JSON.stringify(j);
-    } else if (apiKey) {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.2 }
-        })
-      });
-      if (!res.ok) {
-        const err = await res.text();
-        throw new Error('Gemini API ' + res.status + ' ' + err.slice(0, 180));
-      }
-      const j = await res.json();
-      text = (((j.candidates || [])[0] || {}).content || {}).parts
-        ? j.candidates[0].content.parts.map(p => p.text || '').join('')
-        : '';
+      grounded = !!j.grounded;
     } else {
-      throw new Error('Gemini未設定です。firebase-config.js に WN_GEMINI.apiKey か proxyUrl を設定してください（公開リポジトリには書かないでください）');
+      throw new Error('Gemini APIキーが未設定です。「アカウント」から設定してください');
     }
 
-    text = String(text || '').trim();
-    // JSONブロック抽出
-    const m = text.match(/\{[\s\S]*\}/);
-    if (!m) throw new Error('AI応答を解析できませんでした');
-    const data = JSON.parse(m[0]);
-    return data;
+    const raw = parseAiJson(text);
+    return { data: normalizeAiResult(raw, { cat, item, metric }), grounded };
   }
 
-  function renderAiPreview(data) {
+  function parseAiJson(text) {
+    const s = String(text || '').replace(/```(?:json)?/gi, '').trim();
+    const a = s.indexOf('{'), b = s.lastIndexOf('}');
+    if (a < 0 || b <= a) throw new Error('AIの応答を解析できませんでした');
+    try { return JSON.parse(s.slice(a, b + 1)); }
+    catch { throw new Error('AIの応答がJSONとして不正でした。もう一度お試しください'); }
+  }
+
+  function normalizeAiResult(raw, { cat, item, metric }) {
+    const src = (raw && Array.isArray(raw.series) && raw.series[0]) ? raw.series[0] : (raw || {});   // 旧形式（series）も受け付ける
+    const seen = new Set();
+    const ranks = [];
+    (Array.isArray(src.ranks) ? src.ranks : []).forEach(r => {
+      if (!r) return;
+      const key = String(r.countryKey || '').trim().toUpperCase();
+      if (!/^[A-Z]{3}$/.test(key) || seen.has(key)) return;
+      const value = String(r.value == null ? '' : r.value).replace(/,/g, '').trim();
+      if (!value || !isFinite(parseStatValue(value))) return;
+      seen.add(key);
+      ranks.push({ countryKey: key, countryName: String(r.countryName || ''), value, estimate: !!r.estimate });
+    });
+    ranks.sort((a, b) => parseStatValue(b.value) - parseStatValue(a.value));
+    const url = String(src.sourceUrl || '').trim();
+    return {
+      cat, metric, itemName: item,
+      unit: String(src.unit || '').trim(),
+      year: String(src.year || '').trim(),
+      source: String(src.source || '').trim(),
+      sourceUrl: /^https?:\/\//i.test(url) ? url : '',
+      ranks: ranks.slice(0, AI_RANK_FETCH)
+    };
+  }
+
+  function renderAiPreview(d) {
     const root = $('ai-preview-body');
     root.innerHTML = '';
-    root.append(h('h4', { class: 'st-aititle' }, String(data.itemName || '')));
-    (data.series || []).forEach(s => {
-      const url = /^https?:\/\//i.test(s.sourceUrl || '') ? s.sourceUrl : '';
-      const ranks = (s.ranks || []).map((r, i) =>
-        h('li', {}, `${i + 1}位 ${r.countryName || r.countryKey || ''} ${r.value || ''}${r.estimate ? '（推定）' : ''}`));
-      root.append(h('article', { class: 'rk-card' },
-        h('strong', {}, String(s.metricLabel || '')),
-        h('div', { class: 'st-sub' }, [s.unit, s.year, s.source].filter(Boolean).join(' ／ ')),
-        url ? h('a', { class: 'st-sub', href: url, target: '_blank', rel: 'noopener' }, '出典URL') : null,
-        ranks.length ? h('ol', { class: 'st-ailist' }, ...ranks) : h('div', { class: 'st-sub' }, 'データなし')));
+    const items = d.ranks.map((r, i) => {
+      const li = h('li', { class: i >= AI_RANK_STATS ? 'tail' : '' },
+        `${r.countryName || countryNameByKey(r.countryKey)}（${r.countryKey}） ${r.value}${r.estimate ? '（推定）' : ''}`);
+      if (i === AI_RANK_STATS) li.classList.add('tail-first');
+      return li;
     });
+    root.append(h('article', { class: 'rk-card' },
+      h('strong', { class: 'st-aititle' }, `${d.itemName}　${METRIC_JA[d.metric]}`),
+      h('div', { class: 'st-sub' }, [d.unit, d.year && d.year + '年', d.source].filter(Boolean).join(' ／ ')),
+      d.sourceUrl ? h('a', { class: 'st-sub', href: d.sourceUrl, target: '_blank', rel: 'noopener' }, '出典URL') : null,
+      h('div', { class: 'st-sub' }, d.ranks.length > AI_RANK_STATS
+        ? `1〜${AI_RANK_STATS}位を世界統計に反映します。${AI_RANK_STATS + 1}位以降（灰色）はクイズの相対区分用に保存だけします。`
+        : `${d.ranks.length}件を世界統計に反映します。`),
+      h('ol', { class: 'st-ailist' }, ...items)));
   }
 
   function applyAiStatsPreview() {
-    if (!aiPreviewPayload) return;
-    const name = (aiPreviewPayload.itemName || $('ai-item').value || '').trim();
+    const p = aiPreviewPayload;
+    if (!p || !state.edit) return;
+    const name = (p.itemName || '').trim();
     if (!name) { showToast('品目名がありません'); return; }
-    // 重複チェック
+    const mid = p.metric;
     const dup = Object.values(state.stats.items || {}).find(x => x.name === name);
-    if (dup && !confirm(`「${name}」は既にあります。既存項目に指標をマージしますか？`)) return;
-
-    const field = mapAiCatToField(aiPreviewPayload.fieldHint || $('ai-cat').value);
-    let id = dup ? dup.id : ('S_' + uid());
+    if (dup) {
+      const had = state.stats.data[dup.id] && state.stats.data[dup.id][mid];
+      const msg = had ? `「${name}」の${METRIC_JA[mid]}は登録済みです。AIの結果で置き換えますか？`
+                      : `「${name}」は既にあります。既存の項目に${METRIC_JA[mid]}を追加しますか？`;
+      if (!confirm(msg)) return;
+    }
+    const field = dup ? dup.field : ((AI_CATS[p.cat] || AI_CATS['その他']).field);
+    const id = dup ? dup.id : ('S_' + uid());
     if (!dup) state.stats.items[id] = { id, name, field };
     if (!state.stats.data[id]) state.stats.data[id] = {};
 
-    const applied = [];
-    (aiPreviewPayload.series || []).forEach(s => {
-      const mid = mapAiMetricToId(s.metricLabel || '');
-      const ranks = [...(s.ranks || [])]
-        .filter(r => r && r.countryKey && r.value != null && String(r.value).trim() !== '')
-        .map((r, i) => ({
-          countryKey: String(r.countryKey).toUpperCase(),
-          value: String(r.value),
-          rank: i + 1
-        }));
-      // 数値で再ソート
-      ranks.sort((a, b) => {
-        const na = parseStatValue(a.value), nb = parseStatValue(b.value);
-        if (isFinite(nb) && isFinite(na)) return nb - na;
-        return (a.rank || 0) - (b.rank || 0);
-      });
-      ranks.forEach((r, i) => { r.rank = i + 1; });
-      if (!ranks.length) return;          // 取れなかった指標で、登録済みのデータを消さない
-      applied.push(mid);
-      state.stats.data[id][mid] = {
-        unit: s.unit || '',
-        year: s.year || '',
-        source: [s.source, s.sourceUrl].filter(Boolean).join(' '),
-        ranks
-      };
-    });
-    applied.forEach(mid => syncOneStatToCountry(id, mid));     // 今回の項目だけを国メモへ反映
+    const all = p.ranks.map((r, i) => ({ countryKey: r.countryKey, value: r.value, rank: i + 1 }));
+    state.stats.data[id][mid] = {
+      unit: p.unit || '',
+      year: p.year || '',
+      source: [p.source, p.sourceUrl].filter(Boolean).join(' '),
+      ranks: all.slice(0, AI_RANK_STATS),           // 世界統計・国メモに反映するのは10位まで
+      tail: all.slice(AI_RANK_STATS, AI_RANK_FETCH)  // 11〜30位はクイズの相対区分用（画面には出さない）
+    };
+    syncOneStatToCountry(id, mid);     // 今回の項目だけを国メモへ反映
     save();
     st.field = state.stats.items[id].field;
     closeStatsAiView();
-    showToast('世界統計に追加しました');
+    showToast('世界統計に追加しました（' + Math.min(all.length, AI_RANK_STATS) + '件）');
   }
 
   /* ---------- クイズ ---------- */
@@ -5493,7 +5678,7 @@ countryKey は ISO 3166-1 alpha-3。value は文字列。ranks は数値の大�
     const btnAccount = $('btn-account');
     if (btnAccount) btnAccount.onclick = () => {
       if (state.panel === 'sync') setPanel(null);
-      else { closeMemo(true); setPanel('sync'); renderSyncPanel(); }
+      else { closeMemo(true); setPanel('sync'); renderSyncPanel(); renderGeminiSettings(); }
     };
     $('btn-add-layer').onclick = () => {
       if (!state.edit) return;

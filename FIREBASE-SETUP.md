@@ -41,6 +41,9 @@ window.WN_FIREBASE = {
 
 ## Gemini AI（世界統計の自動入力）
 
+**いちばん簡単な方法：アプリの「アカウント」→「Gemini AI設定」にAPIキーを入れて保存します（この端末にだけ保存。以下の設定ファイルは不要）。**
+
+
 **注意：GitHub Pages で公開している場合、`firebase-config.js` も誰でも読めます。そこにAPIキーを書くと他人に使われる恐れがあります。**
 `index.html` / `app.js` にもキーは書かないでください。
 
@@ -50,7 +53,7 @@ Cloud Functions などでキーをサーバー側に持つプロキシを用意�
 ```js
 window.WN_GEMINI = {
   proxyUrl: "https://YOUR_REGION-world-notes-321ad.cloudfunctions.net/geminiStats",
-  model: "gemini-3.6-flash"
+  model: "gemini-2.5-flash"
 };
 ```
 
@@ -59,7 +62,7 @@ window.WN_GEMINI = {
 ```js
 window.WN_GEMINI = {
   apiKey: "あなたのGemini APIキー",
-  model: "gemini-3.6-flash"
+  model: "gemini-2.5-flash"
 };
 ```
 
