@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>WORLD NOTES</title>
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=37" />
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 </head>
 <body>
@@ -436,11 +436,9 @@
             <label for="ai-cat">カテゴリー</label>
             <select id="ai-cat">
               <option value="農作物">農作物</option>
-              <option value="畜産業">畜産業</option>
-              <option value="水産業">水産業</option>
-              <option value="鉱工業">鉱工業</option>
-              <option value="エネルギー">エネルギー</option>
-              <option value="貿易">貿易</option>
+              <option value="畜産物">畜産物</option>
+              <option value="鉱物資源">鉱物資源</option>
+              <option value="工業製品">工業製品</option>
               <option value="その他">その他</option>
             </select>
           </div>
@@ -529,6 +527,7 @@
         <button id="btn-quiz-reveal-float" class="primary-btn" type="button">答えを見る</button>
       </div>
     </div>
+    <div id="quiz-map-label" aria-live="polite"></div>
 
     <div id="update-bar" class="hidden"><span>新しいバージョンがあります</span><button id="btn-update">更新</button></div>
     <div id="climate-legend" class="hidden" aria-label="気候区分の凡例">
@@ -572,6 +571,6 @@
   <div id="stamp-backdrop" class="hidden"></div>
   <div id="stamp-menu" class="hidden" role="listbox" aria-label="スタンプ一覧"></div>
   <script src="firebase-config.js"></script>
-  <script src="app.js"></script>
+  <script src="app.js?v=37"></script>
 </body>
 </html>

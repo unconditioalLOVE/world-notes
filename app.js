@@ -5,7 +5,7 @@
    * 定数
    * ======================================================= */
   const W = 1000;                       // 投影の基準サイズ（画面サイズに依存しない固定投影）
-  const BUILD = '2026-11-28-v33';
+  const BUILD = '2026-11-28-v37';
   const KEY = 'world-notes-v4';
   const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
   const TAP_DIST = 8;
@@ -3449,7 +3449,8 @@
     { id: 'export', name: '輸出量' },
     { id: 'import', name: '輸入量' },
     { id: 'consumption', name: '消費量', extra: true },      // extra：データがある時だけタブに出す
-    { id: 'reserves', name: '埋蔵量', extra: true }
+    { id: 'reserves', name: '埋蔵量', extra: true },
+    { id: 'heads', name: '飼育頭数', extra: true }
   ];
   const METRIC_JA = Object.fromEntries(STAT_METRICS.map(m => [m.id, m.name]));
   const FIELD_JA = Object.fromEntries(STAT_FIELDS.map(f => [f.id, f.name]));
@@ -3919,16 +3920,13 @@
    * ======================================================= */
   const AI_RANK_FETCH = 30;
   const AI_RANK_STATS = 10;
-  const AI_ALL_METRICS = ['production', 'export', 'import', 'consumption', 'reserves'];
-  const AI_TRADE_METRICS = ['production', 'export', 'import', 'consumption'];   // 埋蔵量は不適
+  // AIのカテゴリは世界統計のカテゴリ（STAT_FIELDS）と同じ。統計の種類はカテゴリに合うものだけ
   const AI_CATS = {
-    '農作物': { field: 'crop', metrics: AI_TRADE_METRICS },
-    '畜産業': { field: 'livestock', metrics: AI_TRADE_METRICS },
-    '水産業': { field: 'other', metrics: AI_TRADE_METRICS },
-    '鉱工業': { field: 'mineral', metrics: AI_ALL_METRICS },
-    'エネルギー': { field: 'mineral', metrics: AI_ALL_METRICS },
-    '貿易': { field: 'industry', metrics: ['export', 'import'] },
-    'その他': { field: 'other', metrics: AI_ALL_METRICS }
+    '農作物': { field: 'crop', metrics: ['production', 'export', 'import', 'consumption'] },
+    '畜産物': { field: 'livestock', metrics: ['heads', 'production', 'export', 'import', 'consumption'] },
+    '鉱物資源': { field: 'mineral', metrics: ['production', 'export', 'import', 'consumption', 'reserves'] },
+    '工業製品': { field: 'industry', metrics: ['production', 'export', 'import', 'consumption'] },
+    'その他': { field: 'other', metrics: ['production', 'export', 'import', 'consumption', 'reserves', 'heads'] }
   };
   const GEM_KEY = 'wn-gemini-key', GEM_MODEL = 'wn-gemini-model', GEM_LIST = 'wn-gemini-models', GEM_SEARCH = 'wn-gemini-search';
   // 無料枠で使えるモデルだけを扱う（Google検索による裏取りは有料枠のみなので、既定はオフ）
@@ -4435,6 +4433,8 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       try { applyQuizMapMode(ranks.concat((q.block && Array.isArray(q.block.tail)) ? q.block.tail : [])); } catch (e) { console.warn(e); }   // 地図の相対階級は11〜30位（tail）も含めて決める
       const panel = $('quiz-panel');
       if (panel) panel.classList.add('hidden');
+      const lab = $('quiz-map-label');   // 何の統計か（輸出量・埋蔵量など）を画面上部に出す
+      if (lab) lab.innerHTML = `<small>${esc(FIELD_JA[q.item.field] || '')}</small><strong>${esc(METRIC_JA[q.metric] || '')}</strong>`;
       const fl = $('quiz-float');
       if (fl) {
         fl.classList.remove('hidden');
