@@ -5,7 +5,7 @@
    * 定数
    * ======================================================= */
   const W = 1000;                       // 投影の基準サイズ（画面サイズに依存しない固定投影）
-  const BUILD = '2026-11-28-v32-stats';
+  const BUILD = '2026-11-28-v33';
   const KEY = 'world-notes-v4';
   const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
   const TAP_DIST = 8;
@@ -695,30 +695,34 @@
     // 世界ランキングはノートと別の保存キー
     try { state.rankings = cleanRankings(JSON.parse(localStorage.getItem(RANK_KEY))); } catch { state.rankings = {}; }
     // 世界統計
+    let firstStats = false, fresh = false;
     try {
-      const s = JSON.parse(localStorage.getItem(STATS_KEY));
-      state.stats = (s && typeof s === 'object') ? { v: s.v || 0, items: s.items || {}, data: s.data || {} } : { v: 0, items: {}, data: {} };
-    } catch { state.stats = { v: 0, items: {}, data: {} }; }
+      const raw = localStorage.getItem(STATS_KEY);
+      firstStats = raw === null;
+      fresh = firstStats && !migrated && !localStorage.getItem(KEY) && !localStorage.getItem(RANK_KEY);
+      state.stats = cleanStats(JSON.parse(raw));
+    } catch { state.stats = cleanStats(null); }
     try {
       const r = JSON.parse(localStorage.getItem(QUIZ_REVIEW_KEY));
       state.quizReview = Array.isArray(r) ? r.filter(x => typeof x === 'string') : [];
     } catch { state.quizReview = []; }
-    // 項目が空、または旧シードで数値がほぼ空のときだけシード（手入力があれば保持）
-    const itemKeys = Object.keys(state.stats.items || {});
-    if (!itemKeys.length) {
-      seedInitialStats();
-    } else if ((state.stats.v || 0) < 2) {
+    // 一度も保存していない時、または旧シードで数値がほぼ空のときだけ初期データを入れる（手入力があれば保持）
+    let seeded = false;
+    if (firstStats) { seedInitialStats(); seeded = true; }
+    else if ((state.stats.v || 0) < 2) {
       let hasVal = false;
       Object.values(state.stats.data || {}).forEach(block => {
         Object.values(block || {}).forEach(m => {
           (m.ranks || []).forEach(r => { if (r && r.value && String(r.value).trim()) hasVal = true; });
         });
       });
-      if (!hasVal) seedInitialStats();
+      if (!hasVal) { seedInitialStats(); seeded = true; }
       else state.stats.v = 2;
     }
     saved = migrated ? null : signature();
-    if (migrated) save();
+    if (migrated || seeded) save();
+    // 初期データしかない端末は、同期の時に「消える内容」がないものとして扱う
+    if (fresh) { try { localStorage.setItem('wn-pristine', '1'); } catch { /* noop */ } }
   }
 
   function applyData(d) {
@@ -2120,6 +2124,7 @@
   }, { passive: false });
 
   function handleTap(sx, sy) {
+    if (st.quizPlaying) return;       // 出題中は地図の移動・拡大だけ
     if (!(state.edit && state.tool === 'draw')) {       // 小さなメモのボタンは常にタップで開ける
       const nh = noteAt(sx, sy);
       if (nh) { openNote(nh.layer, nh.n); return; }
@@ -2224,7 +2229,6 @@
     state.selectedCountryKey = f._key;
     $('country-head').textContent = f._name;
     $('country-v-title').textContent = f._name;
-    $('country-memo').value = (state.countries[f._key] || {}).memo || '';
     cvReset();
     setPanel('country');
     $('country-body').scrollTop = 0;
@@ -2262,8 +2266,16 @@
     const bAcc = $('btn-account');
     if (bAcc) bAcc.classList.toggle('active', name === 'sync');
     if (name === 'layer') renderLayers();
+    syncNavTabs();
     syncDock();
-    if (typeof updateUI === 'function') updateUI();
+  }
+  // 下部メニューの選択表示（統計・クイズを開いている間は、そのタブだけを選択にする）
+  function syncNavTabs() {
+    const extra = state.panel === 'stats' || state.panel === 'quiz';
+    $('view-pin').classList.toggle('active', !extra && state.viewTarget === 'pin');
+    $('view-country').classList.toggle('active', !extra && state.viewTarget === 'country');
+    $('view-stats').classList.toggle('active', state.panel === 'stats');
+    $('view-quiz').classList.toggle('active', state.panel === 'quiz');
   }
   function closeAllPanels() {
     setPanel(null);
@@ -2339,13 +2351,18 @@
     h: isFinite(b && b.h) ? clamp(b.h, 0, 1200) : d.h
   });
   function cleanBlock(b) {
-    if (!b || !['pie', 'bar', 'trend'].includes(b.type)) return null;
+    if (!b || !Object.prototype.hasOwnProperty.call(CV_TYPES, b.type)) return null;
     const o = {
       id: typeof b.id === 'string' && /^[\w-]{1,40}$/.test(b.id) ? b.id : 'B' + uid(), type: b.type, title: cvStr(b.title),
       ...cvBox(b, { x: 0, y: 0, w: CV_W, h: 180 })
     };
     o.x = Math.min(o.x, CV_W - o.w);
-    if (b.type === 'trend') {
+    if (b.type === 'memo') {
+      // メモの高さは文章量で決まる（グラフより長くなれる）
+      delete o.title;
+      o.text = typeof b.text === 'string' ? b.text : '';
+      o.h = isFinite(b.h) ? clamp(b.h, 0, 20000) : 0;
+    } else if (b.type === 'trend') {
       o.unit = cvStr(b.unit, 16);
       o.zero = b.zero !== false;
       o.color = cvColor(b.color, '#1a1a1a');
@@ -2366,41 +2383,38 @@
     Object.keys(src).forEach(k => {
       const e = src[k];
       if (!e || typeof e !== 'object' || k === '__proto__') return;
-      const o = { memo: typeof e.memo === 'string' ? e.memo : '' };
-      const blocks = (Array.isArray(e.blocks) ? e.blocks : []).map(cleanBlock).filter(Boolean);
-      if (blocks.length) o.blocks = blocks;
-      if (e.memoBox && typeof e.memoBox === 'object') {
-        o.memoBox = { ...cvBox(e.memoBox, { x: 0, y: 0, w: CV_W, h: 0 }), z: isFinite(e.memoBox.z) ? e.memoBox.z : 0 };
-        o.memoBox.x = Math.min(o.memoBox.x, CV_W - o.memoBox.w);
+      const blocks = (Array.isArray(e.blocks) ? e.blocks : []).map(cleanBlock).filter(Boolean).filter(cvHasContent);
+      // 旧版の固定メモは、同じ位置・重なり順のメモ部品に引き継ぐ
+      if (typeof e.memo === 'string' && e.memo.trim()) {
+        const m = e.memoBox && typeof e.memoBox === 'object' ? e.memoBox : {};
+        const z = clamp(isFinite(m.z) ? m.z : 0, 0, blocks.length);
+        blocks.splice(z, 0, cleanBlock({ id: 'memo0', type: 'memo', text: e.memo, x: m.x, y: m.y, w: m.w, h: m.h }));
       }
-      if (o.memo.trim() || blocks.length) out[k] = o;
+      if (blocks.length) out[k] = { blocks };
     });
     return out;
   }
-  function hasCountryNote(e) { return !!e && (!!(e.memo || '').trim() || !!(e.blocks && e.blocks.length)); }
+  const cvHasContent = b => b.type !== 'memo' || !!b.text.trim();       // 空のメモは中身なし
+  function hasCountryNote(e) { return !!(e && e.blocks && e.blocks.some(cvHasContent)); }
 
   // 編集中の国のデータ。create=true なら（空でも）作る
   function cvEntry(create) {
     const key = state.selectedCountryKey;
     if (!key) return null;
     let e = state.countries[key];
-    if (!e && create) e = state.countries[key] = { memo: '' };
+    if (!e && create) e = state.countries[key] = {};
     return e || null;
   }
-  const cvMemoBox = e => (e && e.memoBox) || { x: 0, y: 0, w: CV_W, h: 0, z: 0 };
-  function cvEnsureMemoBox(e) { if (!e.memoBox) e.memoBox = { ...cvMemoBox(e) }; return e.memoBox; }
   const cvFind = id => { const e = cvEntry(); return e && (e.blocks || []).find(b => b.id === id); };
-  // 重なり順（下→上）。メモは memoBox.z の位置に入る
-  function cvOrder(e) {
-    const ids = ((e && e.blocks) || []).map(b => b.id);
-    ids.splice(clamp(cvMemoBox(e).z || 0, 0, ids.length), 0, 'memo');
-    return ids;
-  }
   function cvCommit() { renderMemoMarks(); saveSoon(); }
-  // パネルを閉じる時：中身がなくなった国のデータは消す
+  // パネルを閉じる時：空のメモと、中身がなくなった国のデータは消す
   function cvPrune() {
     const key = state.selectedCountryKey, e = key && state.countries[key];
-    if (e && !hasCountryNote(e)) { delete state.countries[key]; renderMemoMarks(); saveSoon(); }
+    if (!e) return;
+    const all = e.blocks || [], keep = all.filter(cvHasContent);
+    if (keep.length && keep.length === all.length) return;
+    if (keep.length) e.blocks = keep; else delete state.countries[key];
+    renderMemoMarks(); saveSoon();
   }
   function cvReset() {
     cvEndDrag();
@@ -2571,7 +2585,7 @@
   function renderCanvas() {
     const stage = $('cv-stage'), wrap = $('cv-wrap');
     if (!state.selectedCountryKey) { stage.innerHTML = ''; return; }
-    const e = cvEntry(), memo = (e && e.memo) || '', edit = state.edit;
+    const e = cvEntry(), edit = state.edit;
     const blocks = (e && e.blocks) || [];
     stage.innerHTML = '';
     const outer = wrap.clientWidth;
@@ -2581,42 +2595,32 @@
     stage.style.transform = `scale(${cvs.scale})`;
     stage.style.left = Math.max(0, (outer - CV_W * cvs.scale) / 2) + 'px';
 
-    const showMemo = !!memo.trim() || (edit && blocks.length > 0);
     const els = new Map();
-    cvOrder(e).forEach((id, z) => {
-      if (id === 'memo' && !showMemo) return;
+    blocks.forEach((b, z) => {
+      const memo = b.type === 'memo';
+      if (memo && !edit && !cvHasContent(b)) return;
       const el = document.createElement('div');
-      el.className = 'cv-block' + (id === 'memo' ? ' cv-memo' : '') + (edit && cvs.sel === id ? ' sel' : '');
-      el.dataset.id = id;
+      el.className = 'cv-block' + (memo ? ' cv-memo' : '') + (edit && cvs.sel === b.id ? ' sel' : '');
+      el.dataset.id = b.id;
       el.style.zIndex = z + 1;
-      if (id === 'memo') {
-        const p = document.createElement('p');
-        p.textContent = memo.trim() ? memo : 'メモ（上の欄に入力すると表示されます）';
-        if (!memo.trim()) p.className = 'cv-ph';
-        el.appendChild(p);
+      if (memo) {
+        el.appendChild(cvMemoText(b.text));
+        Object.assign(el.style, { left: b.x + 'px', top: b.y + 'px', width: b.w + 'px' });
       }
       stage.appendChild(el);
-      els.set(id, el);
+      els.set(b.id, el);
     });
 
-    // メモは文章量で高さが決まる。伸びてすぐ下の部品にかぶる時は、その部品を下へ送る
-    const pos = new Map(blocks.map(b => [b.id, { x: b.x, y: b.y, w: b.w, h: Math.max(b.h, cvMinH(b)) }]));
-    const mEl = els.get('memo');
-    if (mEl) {
-      const m = cvMemoBox(e);
-      Object.assign(mEl.style, { left: m.x + 'px', top: m.y + 'px', width: m.w + 'px' });
-      const mh = mEl.offsetHeight;
-      if (m.h && mh > m.h + 0.5) cvPushDown(pos, { ...m, h: mh }, m.y + m.h);
-      if (edit) {
-        const mb = cvEnsureMemoBox(e);
-        if (Math.abs(mb.h - mh) > 0.5) {
-          mb.h = mh;
-          blocks.forEach(b => { b.y = pos.get(b.id).y; });
-        }
-      }
-    }
-    blocks.forEach(b => {
+    // メモは文章量で高さが決まる。記録より伸びている時は、すぐ下の部品を下げて表示する
+    const shown = blocks.filter(b => els.has(b.id));
+    const pos = new Map(shown.map(b => [b.id, { x: b.x, y: b.y, w: b.w, h: b.type === 'memo' ? els.get(b.id).offsetHeight : Math.max(b.h, cvMinH(b)) }]));
+    shown.filter(b => b.type === 'memo').sort((a, c) => a.y - c.y).forEach(b => {
+      const q = pos.get(b.id);
+      if (b.h && q.h > b.h + 0.5) cvPushDown(pos, q, q.y + b.h);
+    });
+    shown.forEach(b => {
       const el = els.get(b.id), q = pos.get(b.id);
+      if (b.type === 'memo') { el.style.top = q.y + 'px'; return; }
       cvPlace(el, q);
       el.innerHTML = chartSVG(b, q.w, q.h);
     });
@@ -2633,6 +2637,12 @@
     }
     cvSizeStage();
     cvUpdateTools();
+  }
+  function cvMemoText(text) {
+    const p = document.createElement('p');
+    p.textContent = text.trim() ? text : 'メモ（未入力）';
+    if (!text.trim()) p.className = 'cv-ph';
+    return p;
   }
   function cvPlace(el, q) { Object.assign(el.style, { left: q.x + 'px', top: q.y + 'px', width: q.w + 'px', height: q.h + 'px' }); }
   function cvPushDown(pos, anchor, fromY) {
@@ -2665,16 +2675,13 @@
     $('cv-wrap').style.height = (h * cvs.scale) + 'px';
   }
   function cvUpdateTools() {
-    const id = cvs.sel, e = cvEntry(), b = id && id !== 'memo' ? cvFind(id) : null;
-    const on = !!id && (id === 'memo' || !!b);
+    const e = cvEntry(), b = cvs.sel ? cvFind(cvs.sel) : null, count = ((e && e.blocks) || []).length;
     $('cv-snap').classList.toggle('on', cvs.snap);
-    $('cv-selname').textContent = !on
-      ? ((e && e.blocks && e.blocks.length) ? '部品をタップして選ぶと、移動・大きさ変更ができます' : (e && e.memo.trim() ? 'グラフを追加すると自由に並べられます' : 'グラフとメモを自由に並べられます'))
-      : (b ? b.title.trim() || CV_TYPES[b.type] : 'メモ');
-    const many = on && cvOrder(e).length > 1;
-    $('cv-edit').classList.toggle('hidden', !on);
-    $('cv-front').classList.toggle('hidden', !many);
-    $('cv-back').classList.toggle('hidden', !many);
+    $('cv-selname').textContent = b ? (b.type !== 'memo' && b.title.trim()) || CV_TYPES[b.type]
+      : count ? '部品をタップして選ぶと、移動・大きさ変更ができます' : '追加した部品は自由に並べられます';
+    $('cv-edit').classList.toggle('hidden', !b);
+    $('cv-front').classList.toggle('hidden', !b || count < 2);
+    $('cv-back').classList.toggle('hidden', !b || count < 2);
     $('cv-del').classList.toggle('hidden', !b);
   }
   function cvSelect(id) {
@@ -2691,12 +2698,10 @@
     if (!e) return;
     renderCanvas();
     const y = cvBottom();
-    const raw = { type, title: '', x: 0, y: y ? Math.ceil(y + CV_GAP) : 0, w: CV_W, h: type === 'bar' ? 100 : type === 'pie' ? 170 : 190 };
+    const raw = { type, title: '', x: 0, y: y ? Math.ceil(y + CV_GAP) : 0, w: CV_W, h: { memo: 36, pie: 170, bar: 100, trend: 190 }[type] };
     if (type === 'trend') raw.rows = [{ x: '', y: null }, { x: '', y: null }, { x: '', y: null }];
-    else raw.items = [blankItem(0), blankItem(1)];
+    else if (type !== 'memo') raw.items = [blankItem(0), blankItem(1)];
     const b = cleanBlock(raw);
-    // まだ中身がない国では、先頭をメモ用に空けておく
-    if (!e.blocks && !e.memo.trim()) { cvEnsureMemoBox(e).h = 36; b.y = 36 + CV_GAP; }
     (e.blocks = e.blocks || []).push(b);
     cvs.sel = b.id;
     cvCommit();
@@ -2705,22 +2710,19 @@
   function cvDelete() {
     const e = cvEntry(), b = cvFind(cvs.sel);
     if (!e || !b || !state.edit) return;
-    if (!confirm(`「${b.title.trim() || CV_TYPES[b.type]}」を削除しますか？`)) return;
-    const order = cvOrder(e);
-    if (order.indexOf(b.id) < order.indexOf('memo')) cvEnsureMemoBox(e).z--;
+    if (!confirm(`「${(b.type !== 'memo' && b.title.trim()) || CV_TYPES[b.type]}」を削除しますか？`)) return;
     e.blocks = e.blocks.filter(x => x !== b);
     if (!e.blocks.length) delete e.blocks;
     cvs.sel = null;
     renderCanvas(); cvCommit();
-    showToast('グラフを削除しました');
+    showToast('削除しました');
   }
+  // 重なり順は配列の順（下→上）
   function cvRestack(front) {
-    const e = cvEntry(), id = cvs.sel;
-    if (!e || !id || !state.edit) return;
-    const order = cvOrder(e).filter(x => x !== id);
-    if (front) order.push(id); else order.unshift(id);
-    cvEnsureMemoBox(e).z = order.indexOf('memo');
-    if (e.blocks) e.blocks.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+    const e = cvEntry(), b = cvFind(cvs.sel);
+    if (!e || !b || !state.edit) return;
+    e.blocks = e.blocks.filter(x => x !== b);
+    if (front) e.blocks.push(b); else e.blocks.unshift(b);
     renderCanvas(); cvCommit();
   }
 
@@ -2755,7 +2757,7 @@
       if (ev.pointerType === 'mouse') { cvSelect(id); } else return;
     }
     const node = [...$('cv-stage').children].find(c => c.dataset.id === id);
-    const e = cvEntry(true), b = id === 'memo' ? cvEnsureMemoBox(e) : cvFind(id);
+    const b = cvFind(id);
     if (!node || !b) return;
     ev.preventDefault();
     cvs.skipClick = true;      // ポインタを掴んだ後の click は選択解除扱いにしない
@@ -2792,7 +2794,7 @@
     if (!d.moved && Math.hypot(rawX, rawY) < 4) return;
     d.moved = true;
     const dx = rawX / cvs.scale, dy = rawY / cvs.scale, o = d.o;
-    const isMemo = d.id === 'memo';
+    const isMemo = d.b.type === 'memo';
     let { x, y, w, h } = o;
     if (d.resize) {
       w = clamp(o.w + dx, CV_MIN_W, CV_W - o.x);
@@ -2833,15 +2835,9 @@
     if (d.moved) { cvSizeStage(); cvCommit(); }
   }
 
-  /* ---------- グラフの中身を編集 ---------- */
+  /* ---------- 部品の中身を編集 ---------- */
   function cvOpenEditor(id) {
     if (!state.edit) return;
-    if (id === 'memo') {
-      const t = $('country-memo');
-      t.focus({ preventScroll: true });
-      $('country-body').scrollTop = 0;
-      return;
-    }
     if (!cvFind(id)) return;
     cvs.editing = id; cvs.sel = id;
     $('cv-main').classList.add('hidden');
@@ -2869,10 +2865,36 @@
     el.append(...kids.filter(k => k !== null && k !== undefined));
     return el;
   }
+  // 部品が下へ伸びる時は、かぶる部品を下へ送る
+  function cvGrow(b, height) {
+    const e = cvEntry(), oldBottom = b.y + b.h;
+    b.h = height;
+    const pos = new Map(e.blocks.filter(x => x !== b).map(x => [x.id, { x: x.x, y: x.y, w: x.w, h: x.h }]));
+    cvPushDown(pos, b, oldBottom);
+    e.blocks.forEach(x => { if (pos.has(x.id)) x.y = pos.get(x.id).y; });
+  }
+  function buildMemoEditor(root, head, b) {
+    // 配置画面と同じ幅で、見えない場所に組んで高さを測る
+    const sample = h('div', { class: 'cv-block cv-memo' });
+    sample.style.width = b.w + 'px';
+    const area = h('textarea', { id: 'cv-memo-text', value: b.text, placeholder: 'この国についてのメモ...', 'aria-label': 'メモ', oninput: ev => {
+      b.text = ev.target.value;
+      sample.replaceChildren(cvMemoText(b.text));
+      const height = sample.offsetHeight;
+      if (height > b.h) cvGrow(b, height); else b.h = height;
+      cvCommit();
+    } });
+    root.append(head, h('div', { class: 'memo-section' }, area), h('div', { class: 'cv-measure', 'aria-hidden': 'true' }, sample));
+    area.focus({ preventScroll: true });
+  }
   function buildEditor() {
     const root = $('cv-editor'), b = cvFind(cvs.editing);
     if (!b) return;
     root.innerHTML = '';
+    const head = h('div', { class: 'cv-edhead' },
+      h('strong', {}, CV_TYPES[b.type]),
+      h('button', { class: 'primary-btn', type: 'button', id: 'cv-done', onclick: cvCloseEditor }, '配置に戻る'));
+    if (b.type === 'memo') { buildMemoEditor(root, head, b); return; }
     const preview = h('div', { class: 'cv-preview' });
     const total = h('p', { class: 'cv-total' });
     const refresh = () => {
@@ -2892,13 +2914,7 @@
     // 入力のたびに：必要なら高さを広げ、下の部品を送ってから保存
     const changed = () => {
       const need = cvMinH(b);
-      if (need > b.h) {
-        const e = cvEntry(), oldBottom = b.y + b.h;
-        b.h = need;
-        const pos = new Map(e.blocks.filter(x => x !== b).map(x => [x.id, { x: x.x, y: x.y, w: x.w, h: x.h }]));
-        cvPushDown(pos, b, oldBottom);
-        e.blocks.forEach(x => { if (pos.has(x.id)) x.y = pos.get(x.id).y; });
-      }
+      if (need > b.h) cvGrow(b, need);
       refresh(); cvCommit();
     };
     const text = (value, placeholder, max, oninput, extra) => h('input', { type: 'text', value, placeholder, maxlength: max, 'aria-label': placeholder, ...(extra || {}), oninput: ev => { oninput(ev.target.value); changed(); } });
@@ -2917,9 +2933,7 @@
     const section = (label, ...kids) => h('div', { class: 'memo-section' }, label ? h('label', {}, label) : null, ...kids);
 
     root.append(
-      h('div', { class: 'cv-edhead' },
-        h('strong', {}, CV_TYPES[b.type]),
-        h('button', { class: 'primary-btn', type: 'button', id: 'cv-done', onclick: cvCloseEditor }, '配置に戻る')),
+      head,
       preview,
       section('タイトル', text(b.title, b.type === 'pie' ? '例：発電方法の割合' : b.type === 'bar' ? '例：輸出品の内訳' : '例：人口の推移', 60, v => { b.title = v; }))
     );
@@ -3433,15 +3447,19 @@
   const STAT_METRICS = [
     { id: 'production', name: '生産量' },
     { id: 'export', name: '輸出量' },
-    { id: 'import', name: '輸入量' }
+    { id: 'import', name: '輸入量' },
+    { id: 'consumption', name: '消費量', extra: true },      // extra：データがある時だけタブに出す
+    { id: 'reserves', name: '埋蔵量', extra: true }
   ];
-  const METRIC_JA = { production: '生産量', export: '輸出量', import: '輸入量' };
+  const METRIC_JA = Object.fromEntries(STAT_METRICS.map(m => [m.id, m.name]));
   const FIELD_JA = Object.fromEntries(STAT_FIELDS.map(f => [f.id, f.name]));
 
   const st = {
     field: 'crop',
     itemId: null,
     metric: 'production',
+    view: 'list',            // list | detail | form | ai
+    form: null,
     qMode: 'table',          // table | map
     qPool: [],
     qIdx: -1,
@@ -3555,8 +3573,31 @@
       [['CHN', '2100'], ['IND', '370'], ['VNM', '100'], ['USA', '95'], ['TUR', '85']]);
 
     state.stats = { v: 2, items: Object.fromEntries(items.map(i => [i.id, i])), data };
-    syncStatsToCountryRankings();
-    save();
+    // 初期データは国メモの空いている所にだけ入れる（手入力したランキングは書き換えない）
+    syncStatsToCountryRankings(true);
+  }
+
+  // 保存データ・受け取ったデータの形をそろえる
+  function cleanStats(s) {
+    const out = { v: (s && s.v) || 0, items: {}, data: {} };
+    if (!s || typeof s !== 'object') return out;
+    const str = v => String(v == null ? '' : v);
+    Object.keys(s.items || {}).forEach(id => {
+      const it = s.items[id];
+      if (!/^[\w-]{1,40}$/.test(id) || !it || !str(it.name).trim()) return;
+      out.items[id] = { id, name: str(it.name), field: STAT_FIELDS.some(f => f.id === it.field) ? it.field : 'other' };
+      out.data[id] = {};
+      STAT_METRICS.forEach(m => {
+        const b = s.data && s.data[id] && s.data[id][m.id];
+        if (!b) return;
+        out.data[id][m.id] = {
+          unit: str(b.unit), year: str(b.year), source: str(b.source),
+          ranks: (Array.isArray(b.ranks) ? b.ranks : []).filter(r => r && r.countryKey)
+            .map(r => ({ countryKey: str(r.countryKey), value: str(r.value), rank: parseInt(r.rank, 10) || null }))
+        };
+      });
+    });
+    return out;
   }
 
   function countryNameByKey(key) {
@@ -3579,131 +3620,189 @@
   }
 
   function openStatsPanel() {
-    st.itemId = null;
-    $('stats-list-view').classList.remove('hidden');
-    $('stats-detail-view').classList.add('hidden');
+    if (state.panel === 'stats') { closeStatsPanel(); return; }      // もう一度押すと閉じる（レイヤーと同じ）
+    closeMemo();
+    st.itemId = null; st.view = 'list'; st.form = null;
     setPanel('stats');
-    updateUI();
-    renderStatsList();
+    renderStats();
   }
-  function closeStatsPanel() {
-    setPanel(null);
-    updateUI();
+  function closeStatsPanel() { setPanel(null); }
+
+  function renderStats() {
+    if (!state.edit && (st.view === 'form' || st.view === 'ai')) st.view = st.itemId ? 'detail' : 'list';
+    if ((st.view === 'detail') && !state.stats.items[st.itemId]) { st.view = 'list'; st.itemId = null; }
+    ['list', 'detail', 'form', 'ai'].forEach(v => $('stats-' + v + '-view').classList.toggle('hidden', st.view !== v));
+    $('stats-field-bar').classList.toggle('hidden', st.view !== 'list');
+    if (st.view === 'list') renderStatsList();
+    else if (st.view === 'detail') renderStatDetail();
+    else if (st.view === 'form') renderStatForm();
   }
+  const statBlock = (id, metric) => (state.stats.data[id] || {})[metric] || null;
+  const statButton = (label, onclick, cls) => h('button', { class: 'chip-btn' + (cls || ''), type: 'button', onclick }, label);
 
   function renderStatsList() {
     const list = $('stats-item-list');
-    if (!list) return;
     list.innerHTML = '';
-    const field = st.field;
-    // 1品目=1ボタン。生産量・輸出量・輸入量は詳細で選択
-    const items = Object.values(state.stats.items || {}).filter(i => i.field === field)
+    $('stats-field-tabs').querySelectorAll('button').forEach(b => b.classList.toggle('active', b.dataset.field === st.field));
+    // 1品目=1カード。生産量・輸出量・輸入量は詳細で選ぶ
+    const items = Object.values(state.stats.items || {}).filter(i => i.field === st.field)
       .sort((a, b) => a.name.localeCompare(b.name, 'ja'));
-    if (!items.length) {
-      list.append(h('p', { class: 'note' }, 'この分野の統計項目はまだありません。'));
-      return;
-    }
+    if (!items.length) { list.append(h('p', { class: 'rk-empty' }, 'この分野の統計項目はまだありません。')); return; }
     items.forEach(it => {
-      const metrics = STAT_METRICS.filter(m => state.stats.data[it.id] && state.stats.data[it.id][m.id]);
-      const chipRow = h('div', { class: 'stats-metric-chips' });
-      if (metrics.length) {
-        metrics.forEach(m => {
-          chipRow.append(h('span', { class: 'stats-chip' }, m.name));
-        });
-      } else {
-        chipRow.append(h('span', { class: 'stats-chip muted' }, 'データ未登録'));
-      }
-      const card = h('div', { class: 'rk-card stats-item-card', style: 'cursor:pointer' },
-        h('div', { class: 'rk-card-main' },
-          h('strong', {}, it.name),
-          chipRow),
-        state.edit ? h('div', { class: 'rk-card-acts' },
-          h('button', { class: 'chip-btn', type: 'button', onclick: (ev) => { ev.stopPropagation(); editStatItem(it.id); } }, '編集'),
-          h('button', { class: 'chip-btn danger', type: 'button', onclick: (ev) => { ev.stopPropagation(); deleteStatItem(it.id); } }, '削除')
-        ) : null
-      );
-      card.addEventListener('click', () => openStatDetail(it.id));
+      const metrics = STAT_METRICS.filter(m => statBlock(it.id, m.id));
+      const chips = metrics.length ? metrics.map(m => h('span', {}, m.name)) : [h('span', { class: 'none' }, 'データ未登録')];
+      const card = h('article', { class: 'rk-card st-item', 'data-id': it.id },
+        h('button', { class: 'st-open', type: 'button', onclick: () => openStatDetail(it.id) },
+          h('strong', {}, it.name), h('span', { class: 'st-chips' }, ...chips)));
+      if (state.edit) card.append(h('div', { class: 'rk-actions' },
+        statButton('編集', () => openStatForm({ type: 'item', id: it.id })),
+        statButton('削除', () => deleteStatItem(it.id), ' danger')));
       list.append(card);
     });
   }
 
   function openStatDetail(id) {
-    st.itemId = id;
-    $('stats-list-view').classList.add('hidden');
-    $('stats-detail-view').classList.remove('hidden');
-    const it = state.stats.items[id];
-    $('stats-detail-title').textContent = it ? it.name : id;
-    // 存在する指標だけタブ表示。複数ある場合は選択、1つならその指標のみ
-    const available = STAT_METRICS.filter(m => state.stats.data[id] && state.stats.data[id][m.id]);
-    if (available.length && !available.some(m => m.id === st.metric)) st.metric = available[0].id;
-    const tabs = $('stats-metric-tabs');
-    tabs.querySelectorAll('button').forEach(b => {
-      const has = available.some(m => m.id === b.dataset.metric);
-      b.style.display = has ? '' : 'none';
-      b.classList.toggle('active', b.dataset.metric === st.metric);
-    });
+    st.itemId = id; st.view = 'detail'; st.form = null;
+    renderStats();
+    $('stats-body').scrollTop = 0;
+  }
+  // 詳細に出す指標：閲覧はデータがあるものだけ、編集は基本の3つも出して追加できるようにする
+  function statTabs(id) {
+    return STAT_METRICS.filter(m => statBlock(id, m.id) || (state.edit && !m.extra));
+  }
+  function renderStatDetail() {
+    const id = st.itemId, tabs = $('stats-metric-tabs');
+    const shown = statTabs(id);
+    if (shown.length && !shown.some(m => m.id === st.metric)) st.metric = shown[0].id;
+    $('stats-detail-title').textContent = state.stats.items[id].name;
+    tabs.innerHTML = '';
+    shown.forEach(m => tabs.append(h('button', { type: 'button', 'data-metric': m.id, class: m.id === st.metric ? 'active' : '' }, m.name)));
+    $('stats-metric-bar').classList.toggle('hidden', !shown.length);
     renderStatRanks();
   }
 
   function renderStatRanks() {
-    const root = $('stats-rank-list');
-    if (!root || !st.itemId) return;
-    root.innerHTML = '';
-    const block = state.stats.data[st.itemId] && state.stats.data[st.itemId][st.metric];
-    if (!block || !block.ranks || !block.ranks.length) {
-      root.append(h('p', { class: 'note' }, 'この指標のデータはまだありません。'));
+    const root = $('stats-rank-list'), meta = $('stats-meta');
+    root.innerHTML = ''; meta.innerHTML = '';
+    const block = statBlock(st.itemId, st.metric);
+    if (!block || !block.ranks.length) {
+      root.append(h('p', { class: 'rk-empty' }, 'この指標のデータはまだありません。'));
       return;
     }
-    const meta = h('p', { class: 'note' },
-      [block.unit && `単位: ${block.unit}`, block.year && `年度: ${block.year}`, block.source && `出典: ${block.source}`].filter(Boolean).join(' ／ ')
-    );
-    root.append(meta);
-    const sorted = [...block.ranks].sort((a, b) => (a.rank || 999) - (b.rank || 999));
-    sorted.forEach(r => {
-      root.append(h('div', { class: 'rk-card' },
-        h('div', { class: 'rk-card-main' },
-          h('strong', {}, `${r.rank || '—'}位  ${countryNameByKey(r.countryKey)}`),
-          h('small', {}, [r.value, block.unit].filter(Boolean).join(' '))),
-        state.edit ? h('div', { class: 'rk-card-acts' },
-          h('button', { class: 'chip-btn', type: 'button', onclick: () => editStatRank(r.countryKey) }, '編集'),
-          h('button', { class: 'chip-btn danger', type: 'button', onclick: () => deleteStatRank(r.countryKey) }, '削除')
-        ) : null
-      ));
+    [['統計年', block.year], ['出典', block.source]].forEach(([label, text]) => {
+      if (text) meta.append(h('div', { class: 'rk-meta' }, h('span', {}, label), h('em', {}, text)));
+    });
+    [...block.ranks].sort((a, b) => (a.rank || 999) - (b.rank || 999)).forEach(r => {
+      // 国メモの世界ランキングと同じカード（1〜3位は色と枠で区別）
+      const rankEl = h('div', { class: 'rk-rank' + (r.rank && r.rank <= 3 ? ' r' + r.rank : '') + (r.rank ? '' : ' none') },
+        h('small', {}, r.rank ? '世界' : '順位'),
+        h('div', { class: 'rk-pos' }, h('b', { class: r.rank > 99 ? 'long' : '' }, r.rank ? String(r.rank) : '—'), r.rank ? h('span', {}, '位') : null));
+      const card = h('article', { class: 'rk-card', 'data-key': r.countryKey },
+        h('div', { class: 'rk-main' }, rankEl,
+          h('div', { class: 'rk-info' },
+            h('h4', {}, countryNameByKey(r.countryKey)),
+            h('div', { class: 'rk-value' }, h('b', {}, r.value ? rkNumText(r.value) : '—'), block.unit ? h('span', {}, block.unit) : null))));
+      if (state.edit) card.append(h('div', { class: 'rk-actions' },
+        statButton('編集', () => openStatForm({ type: 'rank', key: r.countryKey })),
+        statButton('削除', () => deleteStatRank(r.countryKey), ' danger')));
+      root.append(card);
     });
   }
 
-  function editStatItem(id) {
-    const it = id ? state.stats.items[id] : null;
-    const name = prompt('統計項目名', it ? it.name : '');
-    if (name == null) return;
-    const n = name.trim();
-    if (!n) { showToast('名前を入力してください'); return; }
-    const field = it ? it.field : st.field;
-    if (!id) {
-      id = 'S_' + uid();
-      state.stats.items[id] = { id, name: n, field };
-      if (!state.stats.data[id]) state.stats.data[id] = {};
+  /* ---------- 統計の追加・編集（国メモのランキングと同じ入力欄） ---------- */
+  function openStatForm(o) {
+    if (!state.edit) return;
+    const back = st.view === 'detail' ? 'detail' : 'list';
+    if (o.type === 'item') {
+      const it = o.id ? state.stats.items[o.id] : null;
+      const b = back === 'detail' && it ? statBlock(o.id, st.metric) : null;
+      st.form = { type: 'item', id: o.id || null, back, meta: back === 'detail' && !!it,
+        d: { name: it ? it.name : '', unit: b ? b.unit : '', year: b ? b.year : '', source: b ? b.source : '' } };
     } else {
-      state.stats.items[id].name = n;
+      const b = statBlock(st.itemId, st.metric) || { unit: '', year: '', source: '', ranks: [] };
+      const r = o.key ? b.ranks.find(x => x.countryKey === o.key) : null;
+      const next = Math.max(0, ...b.ranks.map(x => x.rank || 0)) + 1;
+      st.form = { type: 'rank', key: r ? r.countryKey : null, back,
+        d: { country: r ? r.countryKey : '', rank: String(r ? r.rank || '' : next), value: r ? r.value : '', unit: b.unit, year: b.year, source: b.source } };
     }
-    // 詳細表示中は単位・年度・出典も編集
-    if (st.itemId === id || (it && st.itemId === id)) {
-      if (!state.stats.data[id]) state.stats.data[id] = {};
-      if (!state.stats.data[id][st.metric]) {
-        state.stats.data[id][st.metric] = { unit: '', year: '', source: '', ranks: [] };
+    st.view = 'form';
+    renderStats();
+    $('stats-body').scrollTop = 0;
+  }
+  function closeStatForm() { st.view = st.form ? st.form.back : 'list'; st.form = null; renderStats(); }
+
+  function renderStatForm() {
+    const root = $('stats-form-view'), f = st.form, d = f.d;
+    root.innerHTML = '';
+    const field = (label, ...kids) => h('div', { class: 'memo-section' }, h('label', {}, label), ...kids);
+    const input = (prop, placeholder, max, extra) => h('input', {
+      type: 'text', id: 'st-f-' + prop, value: d[prop], placeholder, maxlength: max, autocomplete: 'off', 'aria-label': placeholder,
+      ...(extra || {}), oninput: ev => { d[prop] = ev.target.value; }
+    });
+    const common = () => [
+      h('div', { class: 'rk-pair' }, field('単位', input('unit', '例：百万トン', 30)), field('統計年', input('year', '例：2022', 20))),
+      field('出典', input('source', '例：FAOSTAT', 300))
+    ];
+    const isNew = f.type === 'item' ? !f.id : !f.key;
+    const title = f.type === 'item' ? (isNew ? '統計項目を追加' : '統計項目を編集') : (isNew ? '国を追加' : '国のデータを編集');
+    root.append(h('div', { class: 'cv-edhead' }, h('strong', {}, title), statButton('キャンセル', closeStatForm)));
+    if (f.type === 'item') {
+      root.append(field('項目名', input('name', '例：米', 60)));
+      if (f.meta) root.append(h('p', { class: 'st-meta' }, `下の欄は「${METRIC_JA[st.metric]}」の全ての国に共通です。`), ...common());
+    } else {
+      const feats = [...byKey.values()].map(x => [x._key, x._name]).sort((a, b) => a[1].localeCompare(b[1], 'ja'));
+      if (d.country && !byKey.has(d.country)) feats.unshift([d.country, countryNameByKey(d.country)]);
+      const sel = h('select', { id: 'st-f-country', 'aria-label': '国', onchange: ev => { d.country = ev.target.value; } },
+        h('option', { value: '' }, '国を選ぶ'), ...feats.map(([k, n]) => h('option', { value: k }, `${n}（${k}）`)));
+      sel.value = d.country;
+      root.append(
+        field('国', sel),
+        h('div', { class: 'rk-pair' },
+          field('順位', h('div', { class: 'rk-withunit' }, input('rank', '例：1', 4, { inputmode: 'numeric' }), h('span', {}, '位'))),
+          field('数値', input('value', '例：214', 60))),
+        h('p', { class: 'st-meta' }, `下の欄は「${METRIC_JA[st.metric]}」の全ての国に共通です。`),
+        ...common());
+    }
+    root.append(h('div', { class: 'rk-submit' },
+      h('button', { class: 'primary-btn', type: 'button', id: 'st-save', onclick: submitStatForm }, isNew ? '登録する' : '変更を保存')));
+  }
+
+  function submitStatForm() {
+    const f = st.form;
+    if (!f || !state.edit) return;
+    const d = f.d, t = v => String(v).trim();
+    if (f.type === 'item') {
+      if (!t(d.name)) { showToast('項目名を入力してください'); return; }
+      let id = f.id;
+      if (!id) {
+        id = 'S_' + uid();
+        state.stats.items[id] = { id, name: t(d.name), field: st.field };
+        state.stats.data[id] = {};
+      } else state.stats.items[id].name = t(d.name);
+      if (f.meta) {
+        const data = state.stats.data[id] || (state.stats.data[id] = {});
+        if (data[st.metric] || t(d.unit) || t(d.year) || t(d.source)) {
+          const b = data[st.metric] || (data[st.metric] = { unit: '', year: '', source: '', ranks: [] });
+          b.unit = t(d.unit); b.year = t(d.year); b.source = t(d.source);
+          syncOneStatToCountry(id, st.metric);
+        }
       }
-      const block = state.stats.data[id][st.metric];
-      const unit = prompt('単位（例: 百万トン）', block.unit || '');
-      if (unit != null) block.unit = unit.trim();
-      const year = prompt('年度（例: 2022）', block.year || '');
-      if (year != null) block.year = year.trim();
-      const source = prompt('出典', block.source || '');
-      if (source != null) block.source = source.trim();
-      if (st.itemId === id) renderStatRanks();
+    } else {
+      if (!d.country) { showToast('国を選んでください'); return; }
+      const rank = rkRankNum(d.rank);
+      if (t(d.rank) && !rank) { showToast('順位は1以上の整数で入力してください'); return; }
+      const data = state.stats.data[st.itemId] || (state.stats.data[st.itemId] = {});
+      const b = data[st.metric] || (data[st.metric] = { unit: '', year: '', source: '', ranks: [] });
+      if (b.ranks.some(x => x.countryKey === d.country && x.countryKey !== f.key)) { showToast('この国は登録されています。一覧の「編集」から直してください'); return; }
+      let r = b.ranks.find(x => x.countryKey === f.key);
+      if (!r) { r = { countryKey: d.country }; b.ranks.push(r); }
+      r.countryKey = d.country; r.rank = rank || r.rank || b.ranks.length; r.value = t(d.value);
+      b.unit = t(d.unit); b.year = t(d.year); b.source = t(d.source);
+      b.ranks.sort((x, y) => (x.rank || 999) - (y.rank || 999));
+      syncOneStatToCountry(st.itemId, st.metric);
     }
     save();
-    renderStatsList();
-    if (st.itemId === id) $('stats-detail-title').textContent = n;
+    closeStatForm();
     showToast('保存しました');
   }
 
@@ -3714,60 +3813,14 @@
     delete state.stats.data[id];
     // 要復習からも除去
     state.quizReview = (state.quizReview || []).filter(k => !k.startsWith(id + '|'));
-    if (st.itemId === id) {
-      st.itemId = null;
-      $('stats-list-view').classList.remove('hidden');
-      $('stats-detail-view').classList.add('hidden');
-    }
+    if (st.itemId === id) { st.itemId = null; st.view = 'list'; }
     save();
-    renderStatsList();
+    renderStats();
     showToast('削除しました');
   }
 
-  function editStatRank(countryKey) {
-    if (!st.itemId) return;
-    if (!state.stats.data[st.itemId]) state.stats.data[st.itemId] = {};
-    if (!state.stats.data[st.itemId][st.metric]) {
-      state.stats.data[st.itemId][st.metric] = { unit: '', year: '', source: '', ranks: [] };
-    }
-    const block = state.stats.data[st.itemId][st.metric];
-    let r = block.ranks.find(x => x.countryKey === countryKey);
-    const isNew = !r;
-    if (!r) {
-      const ck = countryKey || prompt('国コード（ISO 3文字: JPN / USA / CHN など）', '');
-      if (ck == null) return;
-      if (!ck.trim()) { showToast('国コードを入力してください'); return; }
-      r = { countryKey: ck.trim().toUpperCase(), value: '', rank: block.ranks.length + 1 };
-      block.ranks.push(r);
-    } else {
-      const ck = prompt('国コード（ISO 3文字）', r.countryKey || '');
-      if (ck == null) return;
-      if (ck.trim()) r.countryKey = ck.trim().toUpperCase();
-    }
-    const rankStr = prompt('順位（数字）', String(r.rank || ''));
-    if (rankStr == null) { if (isNew) block.ranks = block.ranks.filter(x => x !== r); return; }
-    const val = prompt('数値', r.value || '');
-    if (val == null) { if (isNew) block.ranks = block.ranks.filter(x => x !== r); return; }
-    const unit = prompt('単位（例: 百万トン）', block.unit || '');
-    if (unit == null) { if (isNew) block.ranks = block.ranks.filter(x => x !== r); return; }
-    const year = prompt('年度（例: 2022）', block.year || '');
-    if (year == null) { if (isNew) block.ranks = block.ranks.filter(x => x !== r); return; }
-    const source = prompt('出典', block.source || '');
-    if (source == null) { if (isNew) block.ranks = block.ranks.filter(x => x !== r); return; }
-    r.rank = parseInt(rankStr, 10) || r.rank;
-    r.value = String(val).trim();
-    block.unit = String(unit).trim();
-    block.year = String(year).trim();
-    block.source = String(source).trim();
-    block.ranks.sort((a, b) => (a.rank || 999) - (b.rank || 999));
-    syncOneStatToCountry(st.itemId, st.metric);
-    save();
-    renderStatRanks();
-    showToast('保存しました');
-  }
-
   function deleteStatRank(countryKey) {
-    const block = state.stats.data[st.itemId] && state.stats.data[st.itemId][st.metric];
+    const block = statBlock(st.itemId, st.metric);
     if (!block) return;
     if (!confirm('この国のデータを削除しますか？')) return;
     block.ranks = block.ranks.filter(r => r.countryKey !== countryKey);
@@ -3777,30 +3830,32 @@
   }
 
   // 世界統計 → 国別ランキングへ同期
-  function syncOneStatToCountry(statId, metric) {
+  function syncOneStatToCountry(statId, metric, addOnly) {
     const it = state.stats.items[statId];
     const block = state.stats.data[statId] && state.stats.data[statId][metric];
     if (!it || !block) return;
-    const type = METRIC_JA[metric] || metric;
+    const label = METRIC_JA[metric] || metric;
+    const type = RK_TYPES.includes(label) ? label : 'その他';
+    const name = type === 'その他' ? it.name + label : it.name;
     const catMap = { crop: '農業・林業・水産業', livestock: '農業・林業・水産業', mineral: 'エネルギー・鉱産資源', industry: '工業・製造業', other: '貿易・経済' };
     const cat = catMap[it.field] || 'その他';
     (block.ranks || []).forEach(r => {
       const key = r.countryKey;
-      if (!key) return;
+      if (!key || (addOnly && !String(r.value || '').trim())) return;
       const e = state.rankings[key] || (state.rankings[key] = { cats: [], items: [], del: {}, ot: 0 });
       // 同じ品目・指標の既存を更新 or 追加
-      let found = e.items.find(x => x.name === it.name && x.type === type);
+      let found = e.items.find(x => x.name === name && x.type === type);
+      if (found && addOnly) return;
       if (found) {
         found.rank = r.rank;
         found.value = r.value || '';
         found.unit = block.unit || '';
         found.year = block.year || '';
         found.source = block.source || '';
-        found.cat = cat;
         found.t = rkNow(found.t);
       } else {
         e.items.push({
-          id: 'R' + uid(), cat, name: it.name, type,
+          id: 'R' + uid(), cat, name, type,
           rank: r.rank, value: r.value || '', unit: block.unit || '',
           year: block.year || '', source: block.source || '', note: '', t: rkNow(0)
         });
@@ -3808,10 +3863,10 @@
       rkFixCats(e);
     });
   }
-  function syncStatsToCountryRankings() {
+  function syncStatsToCountryRankings(addOnly) {
     Object.keys(state.stats.data || {}).forEach(sid => {
       STAT_METRICS.forEach(m => {
-        if (state.stats.data[sid][m.id]) syncOneStatToCountry(sid, m.id);
+        if (state.stats.data[sid][m.id]) syncOneStatToCountry(sid, m.id, addOnly);
       });
     });
   }
@@ -3819,29 +3874,22 @@
   function bindStats() {
     $('btn-close-stats')?.addEventListener('click', closeStatsPanel);
     $('view-stats')?.addEventListener('click', openStatsPanel);
-    $('stats-field-tabs')?.addEventListener('click', ev => {
+    $('stats-field-tabs').addEventListener('click', ev => {
       const b = ev.target.closest('button[data-field]');
       if (!b) return;
       st.field = b.dataset.field;
-      $('stats-field-tabs').querySelectorAll('button').forEach(x => x.classList.toggle('active', x === b));
       renderStatsList();
     });
-    $('stats-metric-tabs')?.addEventListener('click', ev => {
+    $('stats-metric-tabs').addEventListener('click', ev => {
       const b = ev.target.closest('button[data-metric]');
       if (!b) return;
       st.metric = b.dataset.metric;
-      $('stats-metric-tabs').querySelectorAll('button').forEach(x => x.classList.toggle('active', x === b));
-      renderStatRanks();
+      renderStatDetail();
     });
-    $('btn-stats-back')?.addEventListener('click', () => {
-      st.itemId = null;
-      $('stats-list-view').classList.remove('hidden');
-      $('stats-detail-view').classList.add('hidden');
-      renderStatsList();
-    });
-    $('btn-add-stat-item')?.addEventListener('click', () => editStatItem(null));
-    $('btn-add-stat-rank')?.addEventListener('click', () => editStatRank(null));
-    $('btn-edit-stat-meta')?.addEventListener('click', () => st.itemId && editStatItem(st.itemId));
+    $('btn-stats-back').addEventListener('click', () => { st.itemId = null; st.view = 'list'; renderStats(); });
+    $('btn-add-stat-item').addEventListener('click', () => openStatForm({ type: 'item' }));
+    $('btn-add-stat-rank').addEventListener('click', () => openStatForm({ type: 'rank' }));
+    $('btn-edit-stat-meta').addEventListener('click', () => st.itemId && openStatForm({ type: 'item', id: st.itemId }));
     // AI入力
     $('btn-ai-stat')?.addEventListener('click', openStatsAiView);
     $('btn-ai-back')?.addEventListener('click', closeStatsAiView);
@@ -3854,18 +3902,19 @@
   let aiPreviewPayload = null;
 
   function openStatsAiView() {
-    $('stats-list-view')?.classList.add('hidden');
-    $('stats-detail-view')?.classList.add('hidden');
-    $('stats-ai-view')?.classList.remove('hidden');
-    $('ai-preview')?.classList.add('hidden');
+    if (!state.edit) return;
+    st.view = 'ai';
+    renderStats();
+    $('ai-preview').classList.add('hidden');
     $('ai-status').textContent = '';
     aiPreviewPayload = null;
     if (!$('ai-year').value) $('ai-year').value = String(new Date().getFullYear() - 1);
+    $('stats-body').scrollTop = 0;
   }
   function closeStatsAiView() {
-    $('stats-ai-view')?.classList.add('hidden');
-    $('stats-list-view')?.classList.remove('hidden');
+    st.view = 'list';
     aiPreviewPayload = null;
+    renderStats();
   }
 
   function mapAiCatToField(cat) {
@@ -3878,7 +3927,9 @@
   function mapAiMetricToId(name) {
     if (name.includes('輸出')) return 'export';
     if (name.includes('輸入')) return 'import';
-    return 'production'; // 生産・消費・埋蔵などは production 枠に格納
+    if (name.includes('消費')) return 'consumption';
+    if (name.includes('埋蔵')) return 'reserves';
+    return 'production';
   }
 
   async function fetchStatsWithAi() {
@@ -3920,7 +3971,8 @@
     const cfg = window.WN_GEMINI || {};
     const proxy = cfg.proxyUrl || (window.WN_FIREBASE && window.WN_FIREBASE.geminiProxyUrl);
     const apiKey = cfg.apiKey; // ローカル専用 firebase-config.js にのみ記載
-    const model = cfg.model || 'gemini-2.0-flash';
+    // gemini-2.0 系は提供終了しているので使わない
+    const model = cfg.model && !/^gemini-2\.0/.test(cfg.model) ? cfg.model : 'gemini-3.6-flash';
 
     const prompt = `あなたは統計データ調査アシスタントです。架空の数値を作ってはいけません。
 確認できる公的統計（FAOSTAT, UN Comtrade, World Bank, USGS, 各国統計局など）に基づくデータのみ返してください。
@@ -3994,23 +4046,18 @@ countryKey は ISO 3166-1 alpha-3。value は文字列。ranks は数値の大�
 
   function renderAiPreview(data) {
     const root = $('ai-preview-body');
-    if (!root) return;
-    let html = `<p class="note"><strong>${data.itemName || ''}</strong></p>`;
+    root.innerHTML = '';
+    root.append(h('h4', { class: 'st-aititle' }, String(data.itemName || '')));
     (data.series || []).forEach(s => {
-      html += `<div class="rk-card" style="margin:8px 12px"><div class="rk-card-main">`;
-      html += `<strong>${s.metricLabel || ''}</strong>`;
-      html += `<small>${[s.unit, s.year, s.source].filter(Boolean).join(' ／ ')}</small>`;
-      if (s.sourceUrl) html += `<small><a href="${s.sourceUrl}" target="_blank" rel="noopener">出典URL</a></small>`;
-      html += `</div><ol class="quiz-rank-ol">`;
-      const ranks = [...(s.ranks || [])].map((r, i) => ({ ...r, rank: i + 1 }));
-      ranks.forEach(r => {
-        const est = r.estimate ? '（推定）' : '';
-        html += `<li>${r.rank}位 ${r.countryName || r.countryKey} ${r.value || ''}${est}</li>`;
-      });
-      if (!ranks.length) html += `<li class="note">データなし</li>`;
-      html += `</ol></div>`;
+      const url = /^https?:\/\//i.test(s.sourceUrl || '') ? s.sourceUrl : '';
+      const ranks = (s.ranks || []).map((r, i) =>
+        h('li', {}, `${i + 1}位 ${r.countryName || r.countryKey || ''} ${r.value || ''}${r.estimate ? '（推定）' : ''}`));
+      root.append(h('article', { class: 'rk-card' },
+        h('strong', {}, String(s.metricLabel || '')),
+        h('div', { class: 'st-sub' }, [s.unit, s.year, s.source].filter(Boolean).join(' ／ ')),
+        url ? h('a', { class: 'st-sub', href: url, target: '_blank', rel: 'noopener' }, '出典URL') : null,
+        ranks.length ? h('ol', { class: 'st-ailist' }, ...ranks) : h('div', { class: 'st-sub' }, 'データなし')));
     });
-    root.innerHTML = html;
   }
 
   function applyAiStatsPreview() {
@@ -4026,6 +4073,7 @@ countryKey は ISO 3166-1 alpha-3。value は文字列。ranks は数値の大�
     if (!dup) state.stats.items[id] = { id, name, field };
     if (!state.stats.data[id]) state.stats.data[id] = {};
 
+    const applied = [];
     (aiPreviewPayload.series || []).forEach(s => {
       const mid = mapAiMetricToId(s.metricLabel || '');
       const ranks = [...(s.ranks || [])]
@@ -4042,6 +4090,8 @@ countryKey は ISO 3166-1 alpha-3。value は文字列。ranks は数値の大�
         return (a.rank || 0) - (b.rank || 0);
       });
       ranks.forEach((r, i) => { r.rank = i + 1; });
+      if (!ranks.length) return;          // 取れなかった指標で、登録済みのデータを消さない
+      applied.push(mid);
       state.stats.data[id][mid] = {
         unit: s.unit || '',
         year: s.year || '',
@@ -4049,14 +4099,10 @@ countryKey は ISO 3166-1 alpha-3。value は文字列。ranks は数値の大�
         ranks
       };
     });
-    syncStatsToCountryRankings();
+    applied.forEach(mid => syncOneStatToCountry(id, mid));     // 今回の項目だけを国メモへ反映
     save();
-    closeStatsAiView();
     st.field = state.stats.items[id].field;
-    $('stats-field-tabs')?.querySelectorAll('button').forEach(b => {
-      b.classList.toggle('active', b.dataset.field === st.field);
-    });
-    renderStatsList();
+    closeStatsAiView();
     showToast('世界統計に追加しました');
   }
 
@@ -4077,6 +4123,7 @@ countryKey は ISO 3166-1 alpha-3。value は文字列。ranks は数値の大�
   }
 
   function openQuizPanel() {
+    closeMemo();
     clearQuizMapMode();
     setQuizPlaying(false);
     $('quiz-float')?.classList.add('hidden');
@@ -4238,12 +4285,12 @@ countryKey は ISO 3166-1 alpha-3。value は文字列。ranks は数値の大�
       const rank = (r.rank != null) ? String(r.rank) : '—';
       const cname = countryNameByKey(r.countryKey);
       const val = [r.value, q.block.unit].filter(Boolean).join(' ');
-      rows += `<tr><td>${rank}</td><td>${cname}</td><td>${val}</td></tr>`;
+      rows += `<tr><td>${esc(rank)}</td><td>${esc(cname)}</td><td>${esc(val)}</td></tr>`;
     });
     const meta = [q.block.year && `${q.block.year}年`, q.block.source && `出典: ${q.block.source}`].filter(Boolean).join(' ／ ');
     table.innerHTML =
       `<table class="quiz-table"><thead><tr><th>順位</th><th>国</th><th>数値</th></tr></thead><tbody>${rows || '<tr><td colspan="3">データなし</td></tr>'}</tbody></table>` +
-      (meta ? `<p class="note">${meta}</p>` : '');
+      (meta ? `<p class="qz-source">${esc(meta)}</p>` : '');
   }
 
   // 数値文字列をパース（「約3700」「2.1億」などは可能な範囲で）
@@ -4385,7 +4432,7 @@ countryKey は ISO 3166-1 alpha-3。value は文字列。ranks は数値の大�
 
   function bindQuiz() {
     $('btn-close-quiz')?.addEventListener('click', closeQuizPanel);
-    $('view-quiz')?.addEventListener('click', openQuizPanel);
+    $('view-quiz')?.addEventListener('click', () => (state.panel === 'quiz' ? closeQuizPanel() : openQuizPanel()));
     $('quiz-mode-tabs')?.addEventListener('click', ev => {
       const b = ev.target.closest('button[data-qmode]');
       if (!b) return;
@@ -5262,11 +5309,7 @@ countryKey は ISO 3166-1 alpha-3。value は文字列。ranks は数値の大�
     $('seg-cat').querySelectorAll('button').forEach(b => b.classList.toggle('active', b.dataset.cat === state.stampCat));
     $('seg-stampmode').querySelectorAll('button').forEach(b => b.classList.toggle('active', b.dataset.sm === state.stampMode));
     $('btn-landonly').classList.toggle('on', state.landOnly);
-    $('view-pin').classList.toggle('active', state.viewTarget === 'pin' && state.panel !== 'stats' && state.panel !== 'quiz');
-    $('view-country').classList.toggle('active', state.viewTarget === 'country' && state.panel !== 'stats' && state.panel !== 'quiz');
-    const vs = $('view-stats'), vq = $('view-quiz');
-    if (vs) vs.classList.toggle('active', state.panel === 'stats');
-    if (vq) vq.classList.toggle('active', state.panel === 'quiz');
+    syncNavTabs();
 
     const s = state.sub, agri = stampLasso(stampDef());
     const show = (id, v) => $(id).classList.toggle('hidden', !v);
@@ -5367,10 +5410,7 @@ countryKey は ISO 3166-1 alpha-3。value は文字列。ranks は数値の大�
     updateUI();
     renderHighlight();
     if (state.panel === 'layer') renderLayers();
-    if (state.panel === 'stats') {
-      if (st.itemId) openStatDetail(st.itemId);
-      else renderStatsList();
-    }
+    if (state.panel === 'stats') renderStats();
     if (!on) applyUpdate();
   }
 
@@ -5388,8 +5428,13 @@ countryKey は ISO 3166-1 alpha-3。value は文字列。ranks は数値の大�
    * ======================================================= */
   function bind() {
     $('btn-edit').onclick = () => setEdit(!state.edit);
-    $('view-pin').onclick = () => { if (state.viewTarget !== 'pin') { closeMemo(); state.viewTarget = 'pin'; updateUI(); } };
-    $('view-country').onclick = () => { if (state.viewTarget !== 'country') { closeMemo(); state.viewTarget = 'country'; updateUI(); } };
+    const viewTab = target => () => {
+      const extra = state.panel === 'stats' || state.panel === 'quiz';
+      if (extra) setPanel(null);
+      if (state.viewTarget !== target) { closeMemo(); state.viewTarget = target; updateUI(); }
+    };
+    $('view-pin').onclick = viewTab('pin');
+    $('view-country').onclick = viewTab('country');
 
     $('seg-tool').addEventListener('click', e => {
       const b = e.target.closest('button'); if (!b) return;
@@ -5505,13 +5550,6 @@ countryKey は ISO 3166-1 alpha-3。value は文字列。ranks は数値の大�
     });
 
     $('btn-close-country').onclick = () => closeMemo();
-    $('country-memo').addEventListener('input', () => {
-      if (!state.selectedCountryKey || !state.edit) return;
-      const en = cvEntry(true);
-      en.memo = $('country-memo').value;
-      renderCanvas();
-      cvCommit();
-    });
     $('btn-save-country').onclick = () => { if (!state.edit) return; save(); showToast('保存しました'); closeMemo(); };
     bindCanvas();
     bindRank();
@@ -5669,11 +5707,11 @@ countryKey は ISO 3166-1 alpha-3。value は文字列。ranks は数値の大�
   }
 
   // クラウドへの保存は「上書き」だけ。ここでは「未保存」の印を付けるだけ
-  function markDirty() { sync.ver++; lsSet('wn-sync-dirty', '1'); }
+  function markDirty() { sync.ver++; lsSet('wn-sync-dirty', '1'); lsSet('wn-pristine', '0'); }
 
-  const hasLocalData = () => state.pins.length || Object.keys(state.countries).length || state.folders.length || state.layers.length > 1 ||
+  const hasLocalData = () => lsGet('wn-pristine', '0') !== '1' && (state.pins.length || Object.keys(state.countries).length || state.folders.length || state.layers.length > 1 ||
     Object.values(state.rankings).some(e => e.items.length) ||
-    state.layers.some(l => l.strokes.length || l.fills.length || l.stamps.length || l.texts.length || l.notes.length);
+    state.layers.some(l => l.strokes.length || l.fills.length || l.stamps.length || l.texts.length || l.notes.length));
 
   async function push() {
     if (!sync.on || !sync.ref) return false;
@@ -5687,7 +5725,7 @@ countryKey は ISO 3166-1 alpha-3。value は文字列。ranks は数値の大�
       const payload = {
         v: 5, pins: state.pins, layers: state.layers, folders: state.folders, order: state.order,
         countries: state.countries, guides: state.guides, showRivers: state.showRivers, showClimate: state.showClimate,
-        rankings: state.rankings
+        rankings: state.rankings, stats: state.stats, quizReview: state.quizReview
       };
       const str = JSON.stringify(payload)
         .replace(/[\u007f-\uffff]/g, c => '\\u' + ('0000' + c.charCodeAt(0).toString(16)).slice(-4));
@@ -5745,8 +5783,14 @@ countryKey は ISO 3166-1 alpha-3。value は文字列。ranks は数値の大�
       try { if (typeof mcache !== 'undefined' && mcache.clear) mcache.clear(); } catch (e) {}
       if (typeof invalidateStrokeCache === 'function') invalidateStrokeCache();
       applyData(d);
+      // 世界統計の情報がない古い保存内容なら、今の内容を残す
+      if (d.stats !== undefined) state.stats = cleanStats(d.stats);
+      if (Array.isArray(d.quizReview)) state.quizReview = d.quizReview.filter(x => typeof x === 'string');
       saved = signature();
       lsSet(RANK_KEY, JSON.stringify(state.rankings));
+      lsSet(STATS_KEY, JSON.stringify(state.stats));
+      lsSet(QUIZ_REVIEW_KEY, JSON.stringify(state.quizReview));
+      lsSet('wn-pristine', '0');
       lsSet(KEY, JSON.stringify({
         v: 5, pins: state.pins, layers: state.layers, folders: state.folders, order: state.order,
         countries: state.countries, guides: state.guides, showRivers: state.showRivers, showClimate: state.showClimate
@@ -5761,6 +5805,7 @@ countryKey は ISO 3166-1 alpha-3。value は文字列。ranks は数値の大�
         if (typeof updateClimateLegend === 'function') updateClimateLegend();
         renderFills(); renderMemoMarks(); renderPins(); renderNotes(); redraw(); updateUI();
         if (state.panel === 'layer') renderLayers();
+        if (state.panel === 'stats') { st.view = 'list'; st.itemId = null; renderStats(); }
       }
       setSyncStatus('ok', hhmm());
     } catch (e) {

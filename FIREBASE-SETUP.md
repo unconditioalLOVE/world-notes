@@ -41,30 +41,27 @@ window.WN_FIREBASE = {
 
 ## Gemini AI（世界統計の自動入力）
 
-APIキーを `index.html` / `app.js` や GitHub 公開ファイルに書かないでください。
+**注意：GitHub Pages で公開している場合、`firebase-config.js` も誰でも読めます。そこにAPIキーを書くと他人に使われる恐れがあります。**
+`index.html` / `app.js` にもキーは書かないでください。
 
-### 方法A（簡単・ローカル用）
-`firebase-config.js` に次を追加（このファイルは公開リポジトリに上げない）:
-
-```js
-window.WN_GEMINI = {
-  apiKey: "あなたのGemini APIキー",
-  model: "gemini-2.0-flash"
-};
-```
-
-APIキーは https://aistudio.google.com/apikey で取得できます。
-
-### 方法B（推奨・本番）
-Cloud Functions などでプロキシを用意し:
+### 方法A（推奨）プロキシを使う
+Cloud Functions などでキーをサーバー側に持つプロキシを用意し、`firebase-config.js` にURLだけを書きます。
 
 ```js
 window.WN_GEMINI = {
   proxyUrl: "https://YOUR_REGION-world-notes-321ad.cloudfunctions.net/geminiStats",
-  model: "gemini-2.0-flash"
+  model: "gemini-3.6-flash"
 };
 ```
 
-プロキシ側で Gemini API を呼び、クライアントにはキーを渡さない構成にしてください。
+### 方法B（自分のパソコン内で試す時だけ。公開サーバーには置かない）
 
-Firebase AI Logic / App Check を使う場合も、キーはサーバー側に置いてください。
+```js
+window.WN_GEMINI = {
+  apiKey: "あなたのGemini APIキー",
+  model: "gemini-3.6-flash"
+};
+```
+
+APIキーは https://aistudio.google.com/apikey で取得できます。
+AIの回答は誤ることがあるので、追加する前に出典で数値を確かめてください。

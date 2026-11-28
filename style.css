@@ -941,12 +941,14 @@ input[readonly], textarea[readonly] {
 /* ---------- 国メモ：自由配置キャンバスとグラフ ---------- */
 @media (min-width: 1025px) { #app.country-open { --panel-w: 440px; } }
 #country-panel .view-card { padding-bottom: 10px; }
-#country-panel textarea { min-height: 84px; }
+#cv-editor textarea { min-height: 220px; }
+.cv-measure { height: 0; overflow: hidden; visibility: hidden; }
 .cv-section { border-bottom: 1px solid #eee; }
 #app:not(.edit) .cv-section { border-bottom: none; padding-bottom: 20px; }
 .cv-tools { position: sticky; top: 0; z-index: 50; background: #fff; border-bottom: 1px solid #eee; padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; }
-.cv-toolrow { display: flex; align-items: center; gap: 6px; min-height: 32px; }
-.cv-toolrow .chip-btn, .cv-toolrow .toggle { padding: 6px 11px; }
+.cv-toolrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 32px; }
+.cv-toolrow .chip-btn, .cv-toolrow .toggle { padding: 6px 10px; }
+.cv-selrow { flex-wrap: nowrap; }
 #cv-snap { margin-left: auto; }
 #cv-selname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .cv-selrow .chip-btn { padding: 6px 8px; font-size: 12px; }
@@ -1084,239 +1086,71 @@ input[readonly], textarea[readonly] {
 #app:not(.edit) .rk-cat:first-child { margin-top: 0; }
 #app:not(.edit) .rk-cat:first-child .rk-toggle { padding-top: 6px; }
 
-/* ---------- 世界統計・クイズ（既存パネルUIに合わせる） ---------- */
-#stats-panel,
-#quiz-panel {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-#stats-panel .panel-body,
-#quiz-panel .panel-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-}
-#stats-field-tabs,
-#stats-metric-tabs,
-#quiz-mode-tabs {
-  flex-wrap: wrap;
-  width: 100%;
-}
-#stats-field-tabs button,
-#stats-metric-tabs button,
-#quiz-mode-tabs button {
-  flex: 1 1 auto;
-  min-width: 0;
-  white-space: nowrap;
-}
-#stats-item-list,
-#stats-rank-list {
-  padding: 0 0 12px;
-}
-#stats-item-list .rk-card,
-#stats-rank-list .rk-card {
-  margin: 0 12px 8px;
-}
-.stats-metric-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 6px;
-}
-.stats-chip {
-  font-size: 11px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: #f2f2f2;
-  color: #444;
-  border: 1px solid #e6e6e6;
-}
-.stats-chip.muted { color: #999; }
-.quiz-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 4px;
-}
-.quiz-meta span {
-  font-size: 12px;
-  color: var(--muted);
-  background: #f2f2f2;
-  padding: 2px 8px;
-  border-radius: 999px;
-}
-.quiz-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 14px;
-  table-layout: fixed;
-}
-.quiz-table th,
-.quiz-table td {
-  border-bottom: 1px solid #eee;
-  padding: 8px 6px;
-  text-align: left;
-  word-break: break-word;
-}
-.quiz-table th {
-  color: var(--muted);
-  font-weight: 600;
-  font-size: 12px;
-}
-.quiz-answer {
-  font-size: 15px;
-  font-weight: 600;
-  margin: 0 0 12px;
-  line-height: 1.5;
-  word-break: break-word;
-}
-.quiz-rank-ol {
-  margin: 8px 0 0 1.2em;
-  padding: 0;
-  font-size: 14px;
-  line-height: 1.7;
-}
-#quiz-actions .btn-row,
-#quiz-result .btn-row {
-  flex-wrap: wrap;
-  gap: 8px;
-}
-#quiz-actions .btn-row button,
-#quiz-result .btn-row button {
-  flex: 1 1 auto;
-  min-width: 7em;
-}
-/* クイズ地図モード：ピン・落書き・気候区分を隠す（メイン地図は使用） */
-#app.quiz-map-mode #svg-pins,
-#app.quiz-map-mode #canvas-below,
-#app.quiz-map-mode #canvas-above,
-#app.quiz-map-mode #canvas-top {
-  display: none !important;
-}
-#app.quiz-map-mode .climate {
-  display: none !important;
-}
-/* スマホ時もパネル内が見切れないように */
+/* ---------- 世界統計・クイズ（追加画面だけの指定。部品は国メモのランキングと共通） ---------- */
+.st-tabs { flex-shrink: 0; padding: 10px 16px; border-bottom: 1px solid #eee; }
+.st-tabs .seg { width: 100%; }
+.st-tabs .seg button { flex: 1; min-width: 0; padding: 8px 2px; font-size: 12px; }
+#app:not(.edit) .st-tabs { border-bottom: none; padding: 6px 22px; }
+.st-wide { width: 100%; margin-top: 8px; padding: 9px 11px; }
+.st-open { width: 100%; display: block; border: none; background: transparent; padding: 0; text-align: left; cursor: pointer; font-family: inherit; color: var(--text); }
+.st-open strong { display: block; font-size: 14px; line-height: 1.4; word-break: break-word; }
+.st-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.st-chips span { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #f1f1f1; color: #333; }
+.st-chips span.none { color: #999; }
+.st-meta { padding: 10px 16px 0; font-size: 11px; line-height: 1.6; color: var(--muted); }
+.st-meta:empty { display: none; }
+#stats-panel select, #stats-panel input[type="text"] { width: 100%; height: 40px; border: 1px solid #e0e0e0; border-radius: 8px; background: #fff; font-family: inherit; font-size: 14px; color: var(--text); padding: 0 10px; }
+#stats-panel .rk-submit .primary-btn, #quiz-panel .rk-submit > .primary-btn { width: 100%; }
+.st-checks { display: flex; flex-wrap: wrap; gap: 10px 16px; }
+.st-aititle { font-size: 14px; margin-top: 4px; }
+.st-sub { display: block; font-size: 11px; color: var(--muted); line-height: 1.6; word-break: break-all; }
+.st-ailist { margin: 6px 0 0 1.4em; font-size: 13px; line-height: 1.7; }
+
+.qz-name { font-size: 20px; font-weight: 700; margin: 8px 0 10px; word-break: break-word; }
+.qz-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.qz-table th, .qz-table td, .quiz-table th, .quiz-table td { border-bottom: 1px solid #eee; padding: 8px 6px; text-align: left; word-break: break-word; }
+.quiz-table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.quiz-table th { font-size: 11px; font-weight: 600; color: var(--muted); }
+.quiz-table th:first-child { width: 3.6em; }
+.qz-source { margin-top: 8px; font-size: 11px; color: var(--muted); line-height: 1.6; }
+.qz-answer { font-size: 15px; font-weight: 600; margin: 0 0 10px; line-height: 1.5; word-break: break-word; }
+.qz-buttons { display: flex; gap: 8px; margin-top: 8px; }
+.qz-buttons button { flex: 1; padding: 10px 8px; font-size: 13px; }
+
+/* パネルの高さは国メモと同じ。出題中は下部メニューを隠すので、下まで使う */
 @media (max-width: 1024px) {
-  #stats-panel,
-  #quiz-panel {
-    max-height: calc(100% - var(--tabs-h, 90px) - 8px);
-  }
+  #app #stats-panel, #app #quiz-panel { max-height: min(calc(100% - var(--tabs-h, 90px) - 8px), 80%); }
+  #app.quiz-playing #quiz-panel { bottom: 0; max-height: 80%; padding-bottom: env(safe-area-inset-bottom); }
 }
+#app.quiz-playing #dock, #app.quiz-playing #climate-legend { display: none !important; }
 
-/* クイズ再生中：機能バー非表示 */
-#app.quiz-playing #dock { display: none !important; }
+/* 地図形式クイズの操作バー（下部メニューと同じ見た目） */
+#quiz-float { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(10px + env(safe-area-inset-bottom)); width: min(420px, calc(100% - 20px)); z-index: 36; background: rgba(255,255,255,0.97); border-radius: 20px; box-shadow: var(--shadow); padding: 12px; }
+#quiz-float .qz-buttons { margin-top: 0; }
+#quiz-float-result { margin-bottom: 8px; }
+#quiz-result:not(.hidden) + #quiz-actions { padding-top: 0; }
 
-/* 地図形式：フローティング操作バー */
-#quiz-float {
-  position: fixed;
-  left: 12px;
-  right: 12px;
-  bottom: 16px;
-  z-index: 60;
-  background: var(--panel, #fff);
-  border: 1px solid #e6e6e6;
-  border-radius: 14px;
-  box-shadow: 0 8px 28px rgba(0,0,0,.12);
-  padding: 12px 14px;
-}
-#quiz-float .btn-row {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-#quiz-float .btn-row button {
-  flex: 1 1 auto;
-  min-width: 7em;
-}
-#quiz-float-answer {
-  font-size: 15px;
-  font-weight: 600;
-  margin-bottom: 10px;
-  line-height: 1.4;
-}
-#quiz-float-result { margin-top: 10px; }
+/* 地図形式クイズ中は、ピン・メモ・落書き・塗り・川・ガイド線・気候区分を隠す */
+#app.quiz-map-mode #canvas-below, #app.quiz-map-mode #canvas-above, #app.quiz-map-mode #canvas-top,
+#app.quiz-map-mode #svg-pins, #app.quiz-map-mode #svg-guides, #app.quiz-map-mode #svg-lines .rivers,
+#app.quiz-map-mode #svg-lines .fills, #app.quiz-map-mode #svg-lines .fills-above, #app.quiz-map-mode #svg-base .climate { display: none !important; }
+#app.quiz-map-mode .border.has-memo { stroke-width: 0.7; }
 
-/* クイズ地図：ユーザーレイヤー・川・ガイド・気候を非表示 */
-#app.quiz-map-mode #svg-lines .rivers,
-#app.quiz-map-mode #svg-lines .fills,
-#app.quiz-map-mode #svg-lines .fills-above,
-#app.quiz-map-mode #svg-guides,
-#app.quiz-map-mode #svg-base .climate {
-  display: none !important;
+/* 下部メニュー：統計・クイズが増えても、狭い画面で横にはみ出さないようにする */
+@media (max-width: 520px) {
+  #app:not(.edit) #toolbar { gap: 1px; }
+  #app:not(.edit) #toolbar .tab { width: auto; min-width: 37px; padding-left: 2px; padding-right: 2px; flex: 1 0 auto; }
+  #app:not(.edit) #toolbar .tab span { font-size: 9px; letter-spacing: 0; }
+  #app:not(.edit) #toolbar .tab-sep { margin: 0; }
 }
-
-/* クイズフロート：確実に最前面 */
-#quiz-float {
-  z-index: 200 !important;
-  pointer-events: auto;
+@media (max-width: 350px) {
+  #app:not(.edit) #dock { padding-left: 4px; padding-right: 4px; }
+  #app:not(.edit) #toolbar { padding: 5px 3px; gap: 0; }
+  #app:not(.edit) #toolbar .tab { min-width: 30px; padding-left: 1px; padding-right: 1px; }
+  #app:not(.edit) #toolbar .tab span { font-size: 8px; }
 }
-#quiz-float:not(.hidden) {
-  display: block !important;
-}
-#app.quiz-playing #dock {
-  display: none !important;
-}
-/* 表形式クイズ中もパネル内スクロール */
-#quiz-play:not(.hidden) {
-  display: block;
-}
-#quiz-table-view {
-  width: 100%;
-  overflow-x: auto;
-}
-#quiz-table-view .quiz-table {
-  width: 100%;
-  min-width: 240px;
-}
-
-/* パネル下端がドックで切れないように */
-.panel .panel-body {
-  padding-bottom: calc(var(--tabs-h, 90px) + 24px) !important;
-}
-@media (max-width: 1024px) {
-  .panel {
-    bottom: var(--tabs-h, 90px);
-    max-height: calc(100% - var(--tabs-h, 90px) - 4px);
-  }
-  #stats-panel,
-  #quiz-panel,
-  #sync-panel,
-  #layer-panel,
-  #pin-panel,
-  #country-panel,
-  #note-panel {
-    padding-bottom: 0;
-  }
-}
-
-/* 統計AIフォーム */
-.stats-label {
-  display: block;
-  font-size: 12px;
-  font-weight: 600;
-  color: #555;
-  margin: 12px 0 4px;
-}
-.stats-input {
-  width: 100%;
-  box-sizing: border-box;
-  border: 1px solid #e0e0e0;
-  border-radius: 10px;
-  padding: 10px 12px;
-  font-size: 14px;
-  background: #fff;
-}
-.stats-check-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  font-size: 13px;
-}
-.stats-check-row label {
-  display: flex;
-  align-items: center;
-  gap: 4px;
+@media (max-width: 360px) {
+  #app.edit #toolbar { gap: 0; padding-left: 4px; padding-right: 4px; }
+  #app.edit #toolbar .tab { width: auto; min-width: 40px; flex: 1 0 auto; padding-left: 3px; padding-right: 3px; }
+  #app.edit #toolbar .tab-sep { margin: 0; }
 }
