@@ -5,7 +5,7 @@
    * 定数
    * ======================================================= */
   const W = 1000;                       // 投影の基準サイズ（画面サイズに依存しない固定投影）
-  const BUILD = '2026-11-28-v38';
+  const BUILD = '2026-11-28-v40';
   const KEY = 'world-notes-v4';
   const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
   const TAP_DIST = 8;
@@ -3452,6 +3452,15 @@
     { id: 'reserves', name: '埋蔵量', extra: true },
     { id: 'heads', name: '飼育頭数', extra: true }
   ];
+  // 階級区分図の配色（カテゴリごとに独立。第1階級＝最も淡い → 第5階級＝最も濃い）。ここだけで管理する
+  const STAT_PALETTES = {
+    crop:      ['#EDF4EB', '#D4E5D0', '#9FBE96', '#77996D', '#526F50'],   // 農作物：グリーン
+    livestock: ['#F5F0E5', '#E9DCC0', '#D5BE96', '#B99468', '#876748'],   // 畜産物：ベージュ
+    mineral:   ['#E8EBEC', '#C7CED1', '#AAB3B7', '#828E94', '#59666D'],   // 鉱物資源：グレー
+    industry:  ['#F5DFDC', '#EABBB3', '#D9958B', '#BF7168', '#96534F'],   // 工業製品：コーラル
+    other:     ['#F5F0D9', '#E9DDAA', '#D6C47D', '#B9A052', '#89783D']    // その他：マスタード
+  };
+  const statPalette = field => STAT_PALETTES[field] || STAT_PALETTES.other;
   const METRIC_JA = Object.fromEntries(STAT_METRICS.map(m => [m.id, m.name]));
   const FIELD_JA = Object.fromEntries(STAT_FIELDS.map(f => [f.id, f.name]));
 
@@ -4430,7 +4439,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
 
     if (st.qMode === 'map') {
       // 地図形式：数値表なし・シートなし。値の相対階級で色分け＋フローティングボタンのみ
-      try { applyQuizMapMode(ranks.concat((q.block && Array.isArray(q.block.tail)) ? q.block.tail : [])); } catch (e) { console.warn(e); }   // 地図の相対階級は11〜30位（tail）も含めて決める
+      try { applyQuizMapMode(ranks.concat((q.block && Array.isArray(q.block.tail)) ? q.block.tail : []), q.item.field); } catch (e) { console.warn(e); }   // 地図の相対階級は11〜30位（tail）も含めて決める
       const panel = $('quiz-panel');
       if (panel) panel.classList.add('hidden');
       const lab = $('quiz-map-label');   // 何の統計か（輸出量・埋蔵量など）を画面上部に出す
@@ -4502,8 +4511,8 @@ JSONのみで回答してください（説明文・コードブロックは禁�
   }
 
   // クイズ地図：順位ベースの相対階級（5段階）。色は上位→下位
-  // #A94370 / #D8759D / #EBA6C1 / #F5CEDD / #FCEEF3
-  function applyQuizMapMode(ranks) {
+  // 配色はカテゴリ別（STAT_PALETTES）。階級の計算方法は従来どおり
+  function applyQuizMapMode(ranks, field) {
     st.quizMapOn = true;
     document.getElementById('app')?.classList.add('quiz-map-mode');
     try {
@@ -4516,7 +4525,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       const guides = document.getElementById('svg-guides');
       if (guides) guides.style.display = 'none';
 
-      const COLORS = ['#A94370', '#D8759D', '#EBA6C1', '#F5CEDD', '#FCEEF3']; // 最大→最小
+      const COLORS = [...statPalette(field)].reverse(); // 最大（第5階級・最濃）→最小（第1階級・最淡）
       const NO_DATA = '#ffffff';
 
       // 全登録国の数値を集める（5件制限なし）
@@ -5679,7 +5688,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     const btnAccount = $('btn-account');
     if (btnAccount) btnAccount.onclick = () => {
       if (state.panel === 'sync') setPanel(null);
-      else { closeMemo(true); setPanel('sync'); renderSyncPanel(); renderGeminiSettings(); }
+      else { closeMemo(true); setPanel('sync'); renderSyncPanel(); renderGeminiSettings(); const bl = $('build-label'); if (bl) bl.textContent = 'アプリのバージョン：' + BUILD; }
     };
     $('btn-add-layer').onclick = () => {
       if (!state.edit) return;
