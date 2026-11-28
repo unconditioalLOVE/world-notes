@@ -5,7 +5,7 @@
    * 定数
    * ======================================================= */
   const W = 1000;                       // 投影の基準サイズ（画面サイズに依存しない固定投影）
-  const BUILD = '2026-11-28-v37';
+  const BUILD = '2026-11-28-v38';
   const KEY = 'world-notes-v4';
   const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
   const TAP_DIST = 8;
@@ -4501,7 +4501,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     return m ? parseFloat(m[0]) : NaN;
   }
 
-  // クイズ地図：値の相対階級（5段階）。色は最大→最小
+  // クイズ地図：順位ベースの相対階級（5段階）。色は上位→下位
   // #A94370 / #D8759D / #EBA6C1 / #F5CEDD / #FCEEF3
   function applyQuizMapMode(ranks) {
     st.quizMapOn = true;
@@ -4534,20 +4534,13 @@ JSONのみで回答してください（説明文・コードブロックは禁�
         }
       });
 
-      let vmin = 0, vmax = 1;
-      if (nums.length) {
-        vmin = Math.min(...nums);
-        vmax = Math.max(...nums);
-        if (vmin === vmax) { vmin = vmax - 1; } // 全部同じ値でも階級を付ける
-      }
-
-      // 等間隔5階級：値が大きいほど濃い色（index 0）
+      // 順位ベースの相対5階級：値の大きい順に並べ、件数を5等分（30か国なら6か国ずつ）。
+      // 1位だけが突出していても他の国が全部最薄色にならない。同じ値は同じ階級にする。
+      const total = nums.length;
       const classIndex = (n) => {
-        if (!isFinite(n) || nums.length === 0) return COLORS.length - 1;
-        const t = (n - vmin) / (vmax - vmin); // 0..1
-        const idx = Math.min(COLORS.length - 1, Math.max(0, Math.floor((1 - t) * COLORS.length)));
-        // t=1(最大) → 0、t=0(最小) → 4
-        return idx;
+        if (!isFinite(n) || total === 0) return COLORS.length - 1;
+        const higher = nums.filter(x => x > n).length;           // 自分より大きい値の数 = 順位-1（同値は同順位）
+        return Math.min(COLORS.length - 1, Math.floor(higher * COLORS.length / total));
       };
 
       svgBase.selectAll('path.country')
