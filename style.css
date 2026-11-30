@@ -1202,7 +1202,6 @@ input[readonly], textarea[readonly] {
 #app.history-mode #pin-v-badge[data-kind="ruin"] { background: #f4e3d9; border-color: #a15c48; color: #783c29; }
 #app.history-mode .geo-only,
 #app.history-mode #view-stats,
-#app.history-mode #view-quiz,
 #app.history-mode #seg-sub [data-sub="stamp"],
 #app.history-mode #seg-eraser [data-er="stamp"] { display: none !important; }
 #kind-chips button:disabled { cursor: default; }
@@ -1210,3 +1209,16 @@ input[readonly], textarea[readonly] {
 .pin-share-section .chip-btn { width: 100%; }
 #btn-share-pin[aria-pressed="true"] { border-color: #a37639; color: #67451e; background: #f5e9d4; }
 #btn-share-pin:disabled { opacity: .45; cursor: default; }
+
+/* ---------- 世界史：地名クイズ ---------- */
+#pq-float { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(10px + env(safe-area-inset-bottom)); width: min(420px, calc(100% - 20px)); z-index: 36; background: rgba(255,255,255,0.97); border-radius: 20px; box-shadow: var(--shadow); padding: 12px; }
+#pq-float .qz-buttons { margin-top: 0; }
+#pq-answer { margin-bottom: 8px; }
+#pq-answer-name { font-size: 18px; margin-bottom: 6px; }
+.pq-memo { margin: 0; font-size: 13px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; max-height: 28vh; overflow-y: auto; color: #333; }
+#pq-result { margin-bottom: 8px; }
+#app.pq-playing #map-mode-switch { display: none; }
+#app.pq-playing .pin .lbl, #app.pq-playing .pins.zoomed .pin .lbl, #app.pq-playing .pin.kind-capital .lbl { display: none; }
+#app.pq-playing.pq-revealed .pin.pq-target .lbl { display: inline !important; }
+#app.pq-playing .pin:not(.pq-target) { opacity: 0.4; }
+.pin .pqring { fill: none; stroke: #b3261e; stroke-width: 2.2; }

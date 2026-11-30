@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>WORLD NOTES</title>
-  <link rel="stylesheet" href="style.css?v=43" />
+  <link rel="stylesheet" href="style.css?v=44" />
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 </head>
 <body>
@@ -485,6 +485,17 @@
         </button>
       </div>
       <div class="panel-body" id="quiz-body">
+        <div id="pq-home" class="hidden">
+          <div class="memo-section">
+            <label>地名クイズ（世界史）</label>
+            <p id="pq-count" class="note"></p>
+          </div>
+          <div class="rk-submit">
+            <button id="btn-pq-start" class="primary-btn" type="button">クイズを始める</button>
+            <button id="btn-pq-review" class="chip-btn st-wide" type="button">要復習から出題</button>
+            <p class="note">世界史モードのピンから、ランダムに出題します。地図上で強調されたピンの名前を答えてください。</p>
+          </div>
+        </div>
         <div id="quiz-home">
           <div class="memo-section">
             <label>出題の形式</label>
@@ -536,6 +547,22 @@
         <button id="btn-quiz-reveal-float" class="primary-btn" type="button">答えを見る</button>
       </div>
     </div>
+    <div id="pq-float" class="hidden">
+      <div id="pq-answer" class="hidden">
+        <p id="pq-answer-name" class="qz-answer"></p>
+        <p id="pq-answer-memo" class="pq-memo hidden"></p>
+      </div>
+      <div id="pq-result" class="hidden">
+        <div class="qz-buttons">
+          <button id="btn-pq-ng" class="danger-btn" type="button">× わからなかった</button>
+          <button id="btn-pq-ok" class="primary-btn" type="button">○ わかった</button>
+        </div>
+      </div>
+      <div class="qz-buttons">
+        <button id="btn-pq-end" class="chip-btn" type="button">終了</button>
+        <button id="btn-pq-reveal" class="primary-btn" type="button">答えを見る</button>
+      </div>
+    </div>
     <div id="quiz-map-label" aria-live="polite"></div>
 
     <div id="update-bar" class="hidden"><span>新しいバージョンがあります</span><button id="btn-update">更新</button></div>
@@ -580,6 +607,6 @@
   <div id="stamp-backdrop" class="hidden"></div>
   <div id="stamp-menu" class="hidden" role="listbox" aria-label="スタンプ一覧"></div>
   <script src="firebase-config.js"></script>
-  <script src="app.js?v=43"></script>
+  <script src="app.js?v=44"></script>
 </body>
 </html>

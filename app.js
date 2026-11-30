@@ -5,7 +5,7 @@
    * 定数
    * ======================================================= */
   const W = 1000;                       // 投影の基準サイズ（画面サイズに依存しない固定投影）
-  const BUILD = '2026-11-30-v43';
+  const BUILD = '2026-11-30-v44';
   const KEY = 'world-notes-v4';
   const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
   const TAP_DIST = 8;
@@ -1188,14 +1188,15 @@
     const sel = root.selectAll('g.pin').data(visiblePins(), d => d.id);
     sel.exit().remove();
     const all = sel.enter().append('g').merge(sel);
-    all.attr('class', d => `pin kind-${d.kind || 'normal'}`);
+    all.attr('class', d => `pin kind-${d.kind || 'normal'}${state.pqId && d.id === state.pqId ? ' pq-target' : ''}`);
     all.each(function (d) {
       const g = d3.select(this);
-      const sig = (d.kind || 'normal') + '|' + pinTitle(d) + '|' + (d.id === state.selectedPinId ? '1' : '0');
+      const sig = (d.kind || 'normal') + '|' + pinTitle(d) + '|' + (d.id === state.pqId ? 'q' : '') + '|' + (d.id === state.selectedPinId ? '1' : '0');
       if (this._sig === sig) return; // 内容が同じならDOMを作り直さない
       this._sig = sig;
       g.html(pinShape(d.kind));
       if (d.id === state.selectedPinId) g.append('circle').attr('class', 'sel').attr('r', 11);
+      if (state.pqId && d.id === state.pqId) g.append('circle').attr('class', 'pqring').attr('r', 15);
       if (pinTitle(d)) g.append('text').attr('class', 'lbl').attr('x', 11).attr('y', 4).text(pinTitle(d));
     });
     positionPins();
@@ -2357,7 +2358,7 @@
     $('btn-save-pin').classList.remove('hidden');
     $('btn-delete-pin').classList.toggle('hidden', reflected);
     const b = $('btn-share-pin');
-    b.classList.toggle('hidden', !p || (isHistory() && !reflected));
+    b.classList.toggle('hidden', !p || (isHistory() && !reflected) || (!isHistory() && !state.edit));
     b.disabled = !p || !(p.title || '').trim();
     b.textContent = p?.inHistory ? '世界史への反映を解除' : '世界史にも表示';
     b.setAttribute('aria-pressed', String(!!p?.inHistory));
@@ -2392,11 +2393,12 @@
    * パネル
    * ======================================================= */
   function setPanel(name) {
-    if (isHistory() && ['stats', 'quiz'].includes(name)) return;
+    if (isHistory() && name === 'stats') return;
     // クイズ地図プレイ中に他パネルへ行く／閉じるときは後始末
     if (st && st.quizPlaying && name !== 'quiz') {
       try { clearQuizMapMode(); } catch (_) { /* noop */ }
       try { setQuizPlaying(false); } catch (_) { /* noop */ }
+      try { pqClear(); } catch (_) { /* noop */ }
       $('quiz-float')?.classList.add('hidden');
     }
     state.panel = name;
@@ -2404,14 +2406,14 @@
       const el = $(n + '-panel');
       if (!el) return;
       // 地図形式プレイ中はクイズパネル自体を出さない
-      if (n === 'quiz' && st && st.quizPlaying && st.qMode === 'map') {
+      if (n === 'quiz' && st && st.quizPlaying && (st.qMode === 'map' || st.pinQuiz)) {
         el.classList.add('hidden');
         return;
       }
       el.classList.toggle('hidden', n !== name);
     });
     // 地図形式プレイ中は panel-open にしない（地図を全画面で使う）
-    const panelOpen = !!name && !(st && st.quizPlaying && st.qMode === 'map');
+    const panelOpen = !!name && !(st && st.quizPlaying && (st.qMode === 'map' || st.pinQuiz));
     $('app').classList.toggle('panel-open', panelOpen);
     $('app').classList.toggle('country-open', name === 'country');
     $('btn-layers').classList.toggle('active', name === 'layer');
@@ -4497,7 +4499,8 @@ JSONのみで回答してください（説明文・コードブロックは禁�
   }
 
   function openQuizPanel() {
-    if (isHistory()) return;
+    if (isHistory()) { openPinQuizPanel(); return; }
+    $('pq-home')?.classList.add('hidden');
     closeMemo();
     clearQuizMapMode();
     setQuizPlaying(false);
@@ -4508,10 +4511,11 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     setPanel('quiz');
     updateUI();
     const n = quizCandidates(false).length;
-    const nr = (state.quizReview || []).length;
+    const nr = (state.quizReview || []).filter(k => !k.startsWith('pin:')).length;
     $('quiz-stats-count').textContent = `出題可能: ${n} 問 ／ 要復習: ${nr} 問`;
   }
   function closeQuizPanel() {
+    pqClear();
     clearQuizMapMode();
     setQuizPlaying(false);
     $('quiz-float')?.classList.add('hidden');
@@ -4800,7 +4804,120 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     nextQuiz();
   }
 
+  /* =========================================================
+   * 世界史モード：地名（ピンの場所）クイズ
+   * 地図上に出題ピンだけ強調し、名前は隠す。「答えを見る」で名前とピンメモを表示
+   * ======================================================= */
+  const pqKey = p => 'pin:' + p.id;
+  function pqCandidates(reviewOnly) {
+    const rv = state.quizReview || [];
+    return visiblePins().filter(p => pinTitle(p).trim() && (!reviewOnly || rv.includes(pqKey(p))));
+  }
+  function pqClear() {
+    const was = st.pinQuiz || state.pqId;
+    st.pinQuiz = false; state.pqId = null;
+    const app = $('app');
+    if (app) app.classList.remove('pq-playing', 'pq-revealed');
+    $('pq-float')?.classList.add('hidden');
+    if (was && dataReady) { svgLines.select('.rivers').classed('off', !state.showRivers); renderPins(); }
+  }
+  function openPinQuizPanel() {
+    closeMemo();
+    pqClear();
+    setQuizPlaying(false);
+    $('quiz-float')?.classList.add('hidden');
+    $('quiz-home')?.classList.add('hidden');
+    $('quiz-play')?.classList.add('hidden');
+    $('pq-home')?.classList.remove('hidden');
+    $('btn-close-quiz')?.classList.remove('hidden');
+    setPanel('quiz');
+    updateUI();
+    const n = pqCandidates(false).length;
+    const nr = pqCandidates(true).length;
+    $('pq-count').textContent = `出題可能: ${n} 問 ／ 要復習: ${nr} 問`;
+  }
+  function startPinQuiz(reviewOnly) {
+    const pool = pqCandidates(!!reviewOnly);
+    if (!pool.length) {
+      showToast(reviewOnly ? '要復習の問題がありません' : '出題できるピンがありません（名前のあるピンが必要です）');
+      return;
+    }
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    st.pq = { pool, idx: -1 };
+    st.pinQuiz = true;
+    setQuizPlaying(true);
+    $('pq-home')?.classList.add('hidden');
+    $('quiz-panel')?.classList.add('hidden');
+    $('app').classList.remove('panel-open');
+    $('app').classList.add('pq-playing');
+    svgLines.select('.rivers').classed('off', false);      // クイズ中は川も表示
+    state.panel = 'quiz';
+    syncDock();
+    nextPinQuiz();
+  }
+  function endPinQuiz() {
+    pqClear();
+    setQuizPlaying(false);
+    openPinQuizPanel();
+  }
+  function nextPinQuiz() {
+    const q = st.pq;
+    let p = null;
+    do { q.idx++; p = q.pool[q.idx]; } while (p && !(visiblePins().includes(p) && pinTitle(p).trim()));
+    if (!p) { showToast('一通り出題しました'); endPinQuiz(); return; }
+    st.pqRevealed = false;
+    state.pqId = p.id;
+    $('app').classList.remove('pq-revealed');
+    $('pq-answer').classList.add('hidden');
+    $('pq-answer-name').textContent = '';
+    $('pq-answer-memo').textContent = '';
+    $('pq-answer-memo').classList.add('hidden');
+    $('pq-result').classList.add('hidden');
+    $('btn-pq-reveal').classList.remove('hidden');
+    // 出題ピンが画面外・下の操作バーの裏なら、拡大率はそのままで中央へ寄せる
+    const t = state.transform, m = projection([p.lon, p.lat]);
+    const sx = t.x + m[0] * t.k, sy = t.y + m[1] * t.k;
+    if (sx < 30 || sx > sw - 30 || sy < 70 || sy > sh - 200) {
+      t.x += sw / 2 - sx; t.y += (sh - 180) / 2 - sy;
+      clampTf();
+    }
+    applyTf();
+    renderPins();
+  }
+  function revealPinQuiz() {
+    const p = visiblePins().find(x => x.id === state.pqId);
+    if (!p) return;
+    st.pqRevealed = true;
+    $('app').classList.add('pq-revealed');
+    $('pq-answer-name').textContent = pinTitle(p);
+    const memo = pinMemo(p);
+    $('pq-answer-memo').textContent = memo;
+    $('pq-answer-memo').classList.toggle('hidden', !memo.trim());     // ピンメモがなければ何も見せない
+    $('pq-answer').classList.remove('hidden');
+    $('btn-pq-reveal').classList.add('hidden');
+    $('pq-result').classList.remove('hidden');
+  }
+  function markPinQuiz(ok) {
+    const id = state.pqId;
+    if (!id) return;
+    const key = 'pin:' + id;
+    const rv = state.quizReview || [];
+    if (ok) state.quizReview = rv.filter(k => k !== key);
+    else if (!rv.includes(key)) state.quizReview = [...rv, key];
+    save();
+    nextPinQuiz();
+  }
+
   function bindQuiz() {
+    $('btn-pq-start')?.addEventListener('click', () => startPinQuiz(false));
+    $('btn-pq-review')?.addEventListener('click', () => startPinQuiz(true));
+    $('btn-pq-reveal')?.addEventListener('click', revealPinQuiz);
+    $('btn-pq-end')?.addEventListener('click', endPinQuiz);
+    $('btn-pq-ok')?.addEventListener('click', () => markPinQuiz(true));
+    $('btn-pq-ng')?.addEventListener('click', () => markPinQuiz(false));
     $('btn-close-quiz')?.addEventListener('click', closeQuizPanel);
     $('view-quiz')?.addEventListener('click', () => (state.panel === 'quiz' ? closeQuizPanel() : openQuizPanel()));
     $('quiz-mode-tabs')?.addEventListener('click', ev => {
@@ -5674,6 +5791,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     if (isHistory() && state.eraser === 'stamp') state.eraser = 'normal';
     $('btn-clear-layer').title = isHistory() ? 'このレイヤーの落書き・塗り・文字を全消し' : 'このレイヤーの落書き・塗り・スタンプ・文字を全消し';
     app.classList.toggle('edit', state.edit);
+    { const cp = state.panel === 'pin' ? curPin() : null; if (cp) refreshPinShare(cp); }
     $('lbl-edit').textContent = state.edit ? '完了' : '編集';
     $('bar-edit').classList.toggle('hidden', !state.edit);
     const drawBar = state.edit && state.tool === 'draw' && state.sub !== 'note';
