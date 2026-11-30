@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>WORLD NOTES</title>
-  <link rel="stylesheet" href="style.css?v=40" />
+  <link rel="stylesheet" href="style.css?v=41" />
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 </head>
 <body>
@@ -36,6 +36,10 @@
       <textarea id="te-input" rows="1" spellcheck="false" placeholder="文字を入力"></textarea>
     </div>
 
+    <div id="map-mode-switch" class="seg" role="group" aria-label="地図モード">
+      <button type="button" data-mode="geo" class="active" aria-pressed="true">地理</button>
+      <button type="button" data-mode="history" aria-pressed="false">世界史</button>
+    </div>
     <div id="edit-badge" class="hidden"><i></i>編集中</div>
     <div id="mode-hint" class="hidden"></div>
     <div id="loading">地図データを読み込み中…</div>
@@ -173,7 +177,7 @@
           <svg viewBox="0 0 24 24" class="icon"><path d="M4 7l5-2 6 2 5-2v12l-5 2-6-2-5 2V7zM9 5v12M15 7v12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
           <span>国メモ</span>
         </button>
-        <div class="tab-sep"></div>
+        <div class="tab-sep geo-only"></div>
         <button id="view-stats" class="tab" aria-label="世界統計">
           <svg viewBox="0 0 24 24" class="icon"><path d="M4 19V9M10 19V5M16 19v-7M22 19V11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
           <span>統計</span>
@@ -230,7 +234,7 @@
         </div>
         <div class="edit-only">
           <div class="memo-section">
-            <label>属性</label>
+            <label class="geo-only">属性</label>
             <div id="kind-chips" class="kind-chips"></div>
           </div>
           <div class="memo-section">
@@ -245,6 +249,10 @@
               <button id="btn-delete-pin" class="danger-btn">削除</button>
             </div>
           </div>
+        </div>
+        <div class="memo-section pin-share-section">
+          <button id="btn-share-pin" class="chip-btn hidden" type="button">世界史にも表示</button>
+          <p id="pin-share-note" class="note hidden">地理から反映中。内容の編集は地理モードで行えます。</p>
         </div>
       </div>
     </div>
@@ -572,6 +580,6 @@
   <div id="stamp-backdrop" class="hidden"></div>
   <div id="stamp-menu" class="hidden" role="listbox" aria-label="スタンプ一覧"></div>
   <script src="firebase-config.js"></script>
-  <script src="app.js?v=40"></script>
+  <script src="app.js?v=41"></script>
 </body>
 </html>

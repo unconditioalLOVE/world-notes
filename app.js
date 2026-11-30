@@ -5,12 +5,13 @@
    * 定数
    * ======================================================= */
   const W = 1000;                       // 投影の基準サイズ（画面サイズに依存しない固定投影）
-  const BUILD = '2026-11-28-v40';
+  const BUILD = '2026-11-30-v42';
   const KEY = 'world-notes-v4';
   const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
   const TAP_DIST = 8;
   const TAP_MS = 600;
   const PIN_HIT = 20;
+  const PIN_HOLD_MS = 1000;
   const FILL_DEFAULT = '#111111';
   const TROPIC = 23.4366;
   const FONT = '600 100px -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif';
@@ -33,7 +34,8 @@
 
   const KINDS = [
     { id: 'normal',  name: '通常' },
-    { id: 'capital', name: '首都' }
+    { id: 'capital', name: '首都' },
+    { id: 'ruin', name: '遺跡' }
   ];
 
   // サイズ（地図基準＝拡大縮小しても地図に対する大きさは変わらない）。スライダーは対数
@@ -438,6 +440,7 @@
    * 状態
    * ======================================================= */
   const state = {
+    mode: 'geo',
     edit: false,
     rankings: {},
     // 世界統計（唯一の統計データソース）
@@ -629,19 +632,71 @@
   }
 
 
+  // 地理は従来の保存形式を維持し、世界史は history に独立して格納する。
+  const MODE_FIELDS = ['pins', 'layers', 'folders', 'order', 'countries', 'guides', 'showRivers', 'showClimate'];
+  const MODE_RUNTIME = ['activeLayerId', 'selectedFolderId', 'undo', 'redo', 'sub', 'eraser'];
+  const modes = { geo: null, history: null };
+  const snapshotMode = () => Object.fromEntries([...MODE_FIELDS, ...MODE_RUNTIME].map(k => [k, state[k]]));
+  const modeData = m => Object.fromEntries(MODE_FIELDS.map(k => [k, m[k]]));
+  const isHistory = () => state.mode === 'history';
+  const geography = () => isHistory() ? modes.geo : state;
+  const history = () => isHistory() ? state : modes.history;
+  const isReflected = p => isHistory() && !!p && geography().pins.includes(p);
+  const visiblePins = () => isHistory()
+    ? state.pins.concat(geography().pins.filter(p => p.inHistory)) : state.pins;
+  function notesPayload() {
+    return { v: 6, ...modeData(geography()), history: modeData(history()) };
+  }
+  function resetModeRuntime() {
+    state.activeLayerId = null; state.selectedFolderId = null;
+    state.undo = []; state.redo = []; state.sub = 'pen'; state.eraser = 'normal';
+    state.guides = { equator: true, tropics: true, pins: true };
+    state.showRivers = true; state.showClimate = false;
+  }
+  function applyAllData(d) {
+    const desired = state.mode;
+    state.mode = 'geo'; resetModeRuntime(); applyData(d); modes.geo = snapshotMode();
+    state.mode = 'history'; resetModeRuntime();
+    const h = d.history && typeof d.history === 'object' ? d.history : {};
+    // 旧版データの初回読込でも、空の世界史レイヤーのIDは一定にする。
+    applyData({ ...h, rankings: undefined, layers: Array.isArray(h.layers) && h.layers.length ? h.layers : [{ ...blankLayer('メモ'), id: 'L-history-default' }] });
+    modes.history = snapshotMode();
+    state.mode = desired; Object.assign(state, modes[desired]);
+  }
+  function switchMode(mode) {
+    if (!['geo', 'history'].includes(mode) || mode === state.mode || sync.pulling) return;
+    abortGesture(); finalizeText(); closeStampMenu(); endLayerDrag();
+    closeMemo(); closeAllPanels();
+    save();
+    modes[state.mode] = snapshotMode();
+    state.mode = mode; Object.assign(state, modes[mode]);
+    state.lassoKey = null;
+    if (state.edit) state.tool = 'pin';
+    lsSet('wn-map-mode', mode);
+    refreshModeMap(); updateUI();
+  }
+  function refreshModeMap() {
+    invalidateStrokeCache();
+    if (!dataReady) return;
+    applyGuides();
+    svgLines.select('.rivers').classed('off', !state.showRivers);
+    svgBase.select('.climate').classed('off', !state.showClimate);
+    updateClimateLegend();
+    renderFills(); renderMemoMarks(); renderHighlight(); renderPins(); renderNotes(); redraw();
+  }
+
   /* クラウドに保存していない変更の有無（フォルダの開閉は内容の変更に数えない） */
   let saved = null;       // 直近に保存した内容
   const STATS_KEY = 'world-notes-stats-v1';
   const QUIZ_REVIEW_KEY = 'world-notes-quiz-review-v1';
-  const signature = () => JSON.stringify([state.pins, state.layers, state.folders.map(({ open, ...f }) => f), state.order,
-    state.countries, state.guides, state.showRivers, state.showClimate, state.rankings, state.stats, state.quizReview]);
+  const modeSignature = m => [m.pins, m.layers, m.folders.map(({ open, ...f }) => f), m.order,
+    m.countries, m.guides, m.showRivers, m.showClimate];
+  const signature = () => JSON.stringify([modeSignature(geography()), modeSignature(history()), state.rankings, state.stats, state.quizReview]);
 
   function save() {
     clearTimeout(saveTimer);
     try {
-      localStorage.setItem(KEY, JSON.stringify({
-        v: 5, pins: state.pins, layers: state.layers, folders: state.folders, order: state.order, countries: state.countries, guides: state.guides, showRivers: state.showRivers, showClimate: state.showClimate
-      }));
+      localStorage.setItem(KEY, JSON.stringify(notesPayload()));
       localStorage.setItem(RANK_KEY, JSON.stringify(state.rankings));
       localStorage.setItem(STATS_KEY, JSON.stringify(state.stats));
       localStorage.setItem(QUIZ_REVIEW_KEY, JSON.stringify(state.quizReview || []));
@@ -691,7 +746,8 @@
       }
     } catch { d = null; }
     d = d || {};
-    applyData(d);
+    state.mode = lsGetSafe('wn-map-mode') === 'history' ? 'history' : 'geo';
+    applyAllData(d);
     // 世界ランキングはノートと別の保存キー
     try { state.rankings = cleanRankings(JSON.parse(localStorage.getItem(RANK_KEY))); } catch { state.rankings = {}; }
     // 世界統計
@@ -731,7 +787,8 @@
       .map(p => ({
         id: p.id || 'P' + uid(), lon: p.lon, lat: p.lat,
         title: p.title || '', memo: p.memo || '',
-        kind: p.kind === 'capital' ? 'capital' : 'normal'
+        kind: p.kind === 'capital' ? 'capital' : (isHistory() && p.kind === 'ruin' ? 'ruin' : 'normal'),
+        ...(!isHistory() && p.inHistory === true ? { inHistory: true } : {})
       }));
     const kInit = Math.max(window.innerWidth, 320) / W;
     state.layers = (Array.isArray(d.layers) && d.layers.length ? d.layers : [blankLayer('メモ')]).map(l => ({
@@ -755,7 +812,7 @@
             color: f.color || FILL_DEFAULT, solid: !!f.solid, solidColor: f.solidColor || FILL_DEFAULT, above: !!f.above
           };
         }).filter(f => f.keys.length && (f.solid || f.pattern)),
-      stamps: (Array.isArray(l.stamps) ? l.stamps : []).filter(s => s && STAMP_BY[s.type] && isFinite(s.lon) && isFinite(s.lat) && s.size > 0),
+      stamps: isHistory() ? [] : (Array.isArray(l.stamps) ? l.stamps : []).filter(s => s && STAMP_BY[s.type] && isFinite(s.lon) && isFinite(s.lat) && s.size > 0),
       texts: (Array.isArray(l.texts) ? l.texts : []).filter(t => t && typeof t.text === 'string' && t.text.trim() && isFinite(t.lon) && isFinite(t.lat)),
       notes: (Array.isArray(l.notes) ? l.notes : []).filter(n => n && typeof n.text === 'string' && n.text.trim() && isFinite(n.lon) && isFinite(n.lat))
         .map(n => ({ id: n.id || 'N' + uid(), lon: n.lon, lat: n.lat, text: n.text }))
@@ -1114,12 +1171,13 @@
   /* ---------- ピン ---------- */
   const pinShape = kind => (kind === 'capital'
     ? '<circle class="halo" r="6.8"/><circle class="cap" r="4"/>'
+    : kind === 'ruin' ? '<circle class="halo" r="6.8"/><path class="ruin" d="M0,-5 L5,0 L0,5 L-5,0 Z"/>'
     : '<circle class="halo" r="6.8"/><circle class="dot" r="4"/>');
 
   function renderPins() {
     const root = svgPins.select('g.pins');
     if (root.empty()) return;
-    const sel = root.selectAll('g.pin').data(state.pins, d => d.id);
+    const sel = root.selectAll('g.pin').data(visiblePins(), d => d.id);
     sel.exit().remove();
     const all = sel.enter().append('g').merge(sel);
     all.attr('class', d => `pin kind-${d.kind || 'normal'}`);
@@ -1139,8 +1197,9 @@
     const root = svgPins.select('g.pins');
     if (root.empty()) return;
     const { x, y, k } = state.transform;
-    root.selectAll('g.pin').attr('transform', d => {
-      const m = projection([d.lon, d.lat]);
+    const drag = g?.type === 'pinmove' ? g : null;
+    root.selectAll('g.pin').classed('moving', d => drag?.pin === d).attr('transform', d => {
+      const m = projection(drag?.pin === d ? drag.ll : [d.lon, d.lat]);
       return `translate(${(x + m[0] * k).toFixed(1)},${(y + m[1] * k).toFixed(1)})`;
     });
     root.classed('zoomed', k / state.k0 >= 2.2);
@@ -1150,7 +1209,7 @@
     if (!state.guides.pins) return null;
     const { x, y, k } = state.transform;
     let best = null, bd = PIN_HIT;
-    state.pins.forEach(p => {
+    visiblePins().forEach(p => {
       const m = projection([p.lon, p.lat]);
       const d = Math.hypot(x + m[0] * k - sx, y + m[1] * k - sy);
       if (d < bd) { bd = d; best = p; }
@@ -1497,13 +1556,18 @@
     }),
     removePins: arr => {
       let idx = [];
+      const reflected = arr.filter(isReflected), own = arr.filter(p => !isReflected(p));
       return {
         redo() {
-          idx = arr.map(p => state.pins.indexOf(p));
-          state.pins = state.pins.filter(p => !arr.includes(p));
+          idx = own.map(p => state.pins.indexOf(p));
+          state.pins = state.pins.filter(p => !own.includes(p));
+          reflected.forEach(p => { delete p.inHistory; });
           if (arr.some(p => p.id === state.selectedPinId)) state.selectedPinId = null;
         },
-        undo() { arr.forEach((p, i) => state.pins.splice(clamp(idx[i], 0, state.pins.length), 0, p)); }
+        undo() {
+          own.forEach((p, i) => state.pins.splice(clamp(idx[i], 0, state.pins.length), 0, p));
+          reflected.forEach(p => { if (geography().pins.includes(p)) p.inHistory = true; });
+        }
       };
     },
     clear: l => {
@@ -1814,7 +1878,7 @@
   function erasePinsAt(sx, sy) {
     if (!state.guides.pins) return;
     const { x, y, k } = state.transform;
-    const hit = state.pins.filter(p => {
+    const hit = visiblePins().filter(p => {
       const m = projection([p.lon, p.lat]);
       return Math.hypot(x + m[0] * k - sx, y + m[1] * k - sy) < PIN_HIT;
     });
@@ -1825,7 +1889,7 @@
     const layer = activeLayer();
     if (!layer) return;
     if (!layer.strokes.length && !layer.fills.length && !layer.stamps.length && !layer.texts.length && !layer.notes.length) { showToast('消すものがありません'); return; }
-    if (!confirm(`「${layer.name}」の落書き・塗り・スタンプ・文字・メモをすべて消しますか？`)) return;
+    if (!confirm(`「${layer.name}」の落書き・塗り・${isHistory() ? '' : 'スタンプ・'}文字・メモをすべて消しますか？`)) return;
     finalizeText();
     perform(A.clear(layer));
     showToast('全消ししました（元に戻せます）');
@@ -1996,8 +2060,53 @@
 
   function abortGesture() {
     if (cur || lasso) { cur = null; lasso = null; redraw(); }
+    const moving = g?.type === 'pinmove';
+    clearTimeout(g?.holdTimer);
     g = null; pinch = null;
-    container.classList.remove('panning');
+    container.classList.remove('panning', 'pin-moving');
+    // 移動中はプレビューのみ。中断時には元の位置に戻す。
+    if (moving) positionPins();
+  }
+
+  // ピン編集時だけ、既存の地図パンを妨げずに長押しを待つ。
+  function armPinMove(pin, pid) {
+    const pending = g;
+    pending.holdTimer = setTimeout(() => {
+      if (g !== pending || pending.moved || ptrs.size !== 1 || !ptrs.has(pid) ||
+          !state.edit || state.tool !== 'pin' || !state.guides.pins || !visiblePins().includes(pin)) return;
+      const p = ptrs.get(pid);
+      const m = projection([pin.lon, pin.lat]);
+      const start = toMap(p[0], p[1]);
+      g = { type: 'pinmove', pin, pid, start: p.slice(),
+        offset: [m[0] - start[0], m[1] - start[1]], ll: [pin.lon, pin.lat] };
+      container.classList.add('pin-moving');
+      positionPins();
+    }, PIN_HOLD_MS);
+  }
+
+  function moveHeldPin(drag, p) {
+    if (dist(drag.start, p) === 0) {
+      drag.ll = [drag.pin.lon, drag.pin.lat];
+    } else {
+      const m = toMap(p[0], p[1]);
+      const ll = projection.invert([
+        clamp(m[0] + drag.offset[0], 0, W),
+        clamp(m[1] + drag.offset[1], projection([0, 85])[1], projection([0, -85])[1])
+      ]);
+      if (!ll || !ll.every(Number.isFinite)) return;
+      drag.ll = [round4(ll[0]), round4(clamp(ll[1], -85, 85))];
+    }
+    positionPins();
+  }
+
+  function finishPinMove(drag, cancelled) {
+    const p = drag.pin;
+    if (!cancelled && visiblePins().includes(p) && (p.lon !== drag.ll[0] || p.lat !== drag.ll[1])) {
+      // 世界史への反映ピンも地理の実体を参照するため、両モードに位置が反映される。
+      [p.lon, p.lat] = drag.ll;
+      save();
+    }
+    positionPins();
   }
 
   // 指の軌跡に沿って間を埋めながら実行（速くなぞっても取りこぼさない）
@@ -2051,6 +2160,10 @@
       }
     }
     startPan(sx, sy, true);
+    if (state.edit && state.tool === 'pin') {
+      const p = pinAt(sx, sy);
+      if (p) armPinMove(p, e.pointerId);
+    }
   });
 
   container.addEventListener('pointermove', e => {
@@ -2068,6 +2181,8 @@
       state.transform.y += m[1] - pinch.m[1];
       pinch = { d, m };
       requestRender();
+    } else if (g.type === 'pinmove') {
+      if (e.pointerId === g.pid) moveHeldPin(g, p);
     } else if (g.type === 'stroke') {
       const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
       (evs.length ? evs : [e]).forEach(ev => {
@@ -2088,7 +2203,10 @@
       sweep(g, p, erasePinsAt);
     } else if (g.type === 'pan') {
       const dx = p[0] - g.sx, dy = p[1] - g.sy;
-      if (!g.moved && Math.hypot(dx, dy) > TAP_DIST) { g.moved = true; container.classList.add('panning'); }
+      if (!g.moved && Math.hypot(dx, dy) > TAP_DIST) {
+        clearTimeout(g.holdTimer);
+        g.moved = true; container.classList.add('panning');
+      }
       if (g.moved) {
         state.transform.x = g.ox + dx;
         state.transform.y = g.oy + dy;
@@ -2105,18 +2223,23 @@
     }
     if (g && g.type === 'none') { if (!ptrs.size) g = null; return; }
     const cg = g;
+    clearTimeout(cg?.holdTimer);
+    if (cg?.type === 'pinmove' && !cancelled) moveHeldPin(cg, pos(e));
     g = null;
-    container.classList.remove('panning');
+    container.classList.remove('panning', 'pin-moving');
     if (!cg) return;
-    if (cg.type === 'stroke') { if (cancelled) { cur = null; redraw(); } else finishStroke(); }
+    if (cg.type === 'pinmove') finishPinMove(cg, cancelled);
+    else if (cg.type === 'stroke') { if (cancelled) { cur = null; redraw(); } else finishStroke(); }
     else if (cg.type === 'lasso') { if (cancelled) { lasso = null; redraw(); } else finishLasso(); }
     else if (cg.type === 'pan' && !cancelled && cg.tap && !cg.moved && Date.now() - cg.t < TAP_MS) handleTap(cg.sx, cg.sy);
   }
   container.addEventListener('pointerup', e => endPointer(e, false));
   container.addEventListener('pointercancel', e => endPointer(e, true));
+  container.addEventListener('lostpointercapture', e => endPointer(e, true));
 
   container.addEventListener('wheel', e => {
     e.preventDefault();
+    if (g?.type === 'pinmove' || g?.holdTimer) abortGesture();
     const [sx, sy] = pos(e);
     const dy = e.deltaY * (e.deltaMode === 1 ? 16 : 1);
     zoomBy(sx, sy, Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0018)));
@@ -2170,7 +2293,7 @@
     openPin(pin);
   }
 
-  const curPin = () => state.pins.find(p => p.id === state.selectedPinId);
+  const curPin = () => visiblePins().find(p => p.id === state.selectedPinId);
 
   /* =========================================================
    * メモ（落書き内の小さなメモ）
@@ -2210,15 +2333,35 @@
     const memo = (pin.memo || '').trim();
     $('pin-v-memo').textContent = pin.memo;
     $('pin-v-memo').classList.toggle('hidden', !memo);
-    $('pin-v-badge').classList.toggle('hidden', pin.kind !== 'capital');
+    $('pin-v-badge').textContent = pin.kind === 'ruin' ? '遺跡' : '首都';
+    $('pin-v-badge').dataset.kind = pin.kind;
+    $('pin-v-badge').classList.toggle('hidden', !['capital', 'ruin'].includes(pin.kind));
+    refreshPinShare(pin);
     markKinds();
     setPanel('pin');
     renderPins();
   }
 
+  function refreshPinShare(p) {
+    const reflected = isReflected(p);
+    $('pin-title').readOnly = reflected;
+    $('pin-memo').readOnly = reflected;
+    $('btn-save-pin').classList.toggle('hidden', reflected);
+    $('btn-delete-pin').classList.toggle('hidden', reflected);
+    const b = $('btn-share-pin');
+    b.classList.toggle('hidden', !p || (isHistory() && !reflected));
+    b.disabled = !p || !(p.title || '').trim();
+    b.textContent = p?.inHistory ? '世界史への反映を解除' : '世界史にも表示';
+    b.setAttribute('aria-pressed', String(!!p?.inHistory));
+    $('pin-share-note').classList.toggle('hidden', !reflected);
+  }
   function markKinds() {
     const p = curPin();
-    $('kind-chips').querySelectorAll('button').forEach(b => b.classList.toggle('active', !!p && b.dataset.kind === p.kind));
+    $('kind-chips').querySelectorAll('button').forEach(b => {
+      b.classList.toggle('active', !!p && b.dataset.kind === p.kind);
+      b.classList.toggle('hidden', b.dataset.kind === 'ruin' && !isHistory());
+      b.disabled = isReflected(p);
+    });
   }
 
   /* =========================================================
@@ -2241,6 +2384,7 @@
    * パネル
    * ======================================================= */
   function setPanel(name) {
+    if (isHistory() && ['stats', 'quiz'].includes(name)) return;
     // クイズ地図プレイ中に他パネルへ行く／閉じるときは後始末
     if (st && st.quizPlaying && name !== 'quiz') {
       try { clearQuizMapMode(); } catch (_) { /* noop */ }
@@ -2286,7 +2430,7 @@
     const nt = curNote();
     if (state.edit) {
       const p = curPin();
-      if (p && !p.title.trim()) {
+      if (p && !isReflected(p) && !p.title.trim()) {
         state.pins = state.pins.filter(x => x !== p);
         showToast('名称のないピンを削除しました');
       }
@@ -3135,7 +3279,7 @@
   }
   function rkShowTab() {
     const key = state.selectedCountryKey;
-    const visible = !!key && (state.edit || rkHas(key));
+    const visible = !isHistory() && !!key && (state.edit || rkHas(key));
     if (!visible) rk.tab = 'note';
     const rank = rk.tab === 'rank';
     $('rk-tabs').classList.toggle('hidden', !visible);
@@ -3148,6 +3292,7 @@
     $('rank-body').classList.toggle('hidden', !rank);
   }
   function rkSetTab(tab) {
+    if (isHistory() && tab === 'rank') return;
     if (tab === rk.tab) return;
     rk.tab = tab;
     rkShowTab();
@@ -3635,6 +3780,7 @@
   }
 
   function openStatsPanel() {
+    if (isHistory()) return;
     if (state.panel === 'stats') { closeStatsPanel(); return; }      // もう一度押すと閉じる（レイヤーと同じ）
     closeMemo();
     st.itemId = null; st.view = 'list'; st.form = null;
@@ -4323,6 +4469,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
   }
 
   function openQuizPanel() {
+    if (isHistory()) return;
     closeMemo();
     clearQuizMapMode();
     setQuizPlaying(false);
@@ -4678,7 +4825,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       div.className = 'layer-item sys' + (on ? '' : ' off');
       div.dataset.sys = sl.id;
       let meta = '';
-      if (sl.id === 'pins') meta = `ピン <b>${state.pins.length}</b> 件`;
+      if (sl.id === 'pins') meta = `ピン <b>${visiblePins().length}</b> 件`;
       if (sl.id === 'climate') {
         meta = CLIMATE_LEGEND.map(g =>
           `<span class="clim-g">${g.g}</span> ` + g.items.map(([c, col]) =>
@@ -4722,7 +4869,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
         <button class="eye ${layer.visible ? '' : 'off'}" data-act="eye" title="${layer.visible ? '非表示' : '表示'}" aria-label="表示切替">${layer.visible ? ICON.eye : ICON.eyeOff}</button>
         <div class="lbody">
           <input type="text" class="lname" value="${esc(layer.name)}" maxlength="40" ${state.edit ? '' : 'readonly'} />
-          <div class="lmeta">線 <b>${nLines}</b> ・ 塗り <b>${nFill}</b> ・ スタンプ <b>${layer.stamps.length}</b> ・ 文字 <b>${layer.texts.length}</b> ・ メモ <b>${layer.notes.length}</b></div>
+          <div class="lmeta">線 <b>${nLines}</b> ・ 塗り <b>${nFill}</b> ${isHistory() ? '' : `・ スタンプ <b>${layer.stamps.length}</b> `}・ 文字 <b>${layer.texts.length}</b> ・ メモ <b>${layer.notes.length}</b></div>
         </div>
         <div class="lactions edit-only">
           <button type="button" class="drag-handle" data-act="drag" title="長押し不要：ドラッグで並び替え">⠿</button>
@@ -5401,6 +5548,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
   }
 
   function openStampMenu() {
+    if (isHistory()) return;
     const menu = $('stamp-menu'), back = $('stamp-backdrop'), btn = $('btn-stamp-pick');
     menu.innerHTML = '';
     CATS.forEach(c => {
@@ -5464,7 +5612,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
   }
 
   function hintText() {
-    if (state.tool === 'pin') return '地図をタップしてピンを追加／ピンをタップして編集';
+    if (state.tool === 'pin') return 'タップでピン追加・編集／1秒長押しで移動';
     if (state.tool === 'country') return '国をタップして国メモを編集';
     const lassoMsg = (what) => state.lassoScope === 'all'
       ? `${what} — 囲んだ範囲の陸地すべて`
@@ -5489,6 +5637,14 @@ JSONのみで回答してください（説明文・コードブロックは禁�
 
   function updateUI() {
     const app = $('app');
+    app.classList.toggle('history-mode', isHistory());
+    $('map-mode-switch').querySelectorAll('button').forEach(b => {
+      const active = b.dataset.mode === state.mode;
+      b.classList.toggle('active', active); b.setAttribute('aria-pressed', String(active));
+    });
+    if (isHistory() && state.sub === 'stamp') state.sub = 'pen';
+    if (isHistory() && state.eraser === 'stamp') state.eraser = 'normal';
+    $('btn-clear-layer').title = isHistory() ? 'このレイヤーの落書き・塗り・文字を全消し' : 'このレイヤーの落書き・塗り・スタンプ・文字を全消し';
     app.classList.toggle('edit', state.edit);
     $('lbl-edit').textContent = state.edit ? '完了' : '編集';
     $('bar-edit').classList.toggle('hidden', !state.edit);
@@ -5610,6 +5766,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
   }
 
   function setSub(sub) {
+    if (isHistory() && sub === 'stamp') return;
     abortGesture();
     finalizeText();
     state.sub = sub;
@@ -5622,6 +5779,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
    * イベント
    * ======================================================= */
   function bind() {
+    $('map-mode-switch').addEventListener('click', e => { const b = e.target.closest('button[data-mode]'); if (b) switchMode(b.dataset.mode); });
     $('btn-edit').onclick = () => setEdit(!state.edit);
     const viewTab = target => () => {
       const extra = state.panel === 'stats' || state.panel === 'quiz';
@@ -5642,7 +5800,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     });
     $('seg-sub').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setSub(b.dataset.sub); });
     $('seg-side').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { state.side = b.dataset.side; updateUI(); } });
-    $('seg-eraser').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { abortGesture(); state.eraser = b.dataset.er; updateUI(); } });
+    $('seg-eraser').addEventListener('click', e => { const b = e.target.closest('button'); if (b && !(isHistory() && b.dataset.er === 'stamp')) { abortGesture(); state.eraser = b.dataset.er; updateUI(); } });
     $('seg-stampmode').addEventListener('click', e => {
       const b = e.target.closest('button'); if (!b) return;
       state.stampMode = b.dataset.sm; state.lassoKey = null; updateUI(); renderHighlight();
@@ -5715,30 +5873,41 @@ JSONのみで回答してください（説明文・コードブロックは禁�
 
     $('btn-close-pin').onclick = () => closeMemo();
     $('pin-title').addEventListener('input', () => {
-      const p = curPin(); if (!p || !state.edit) return;
+      const p = curPin(); if (!p || !state.edit || isReflected(p)) return;
       p.title = $('pin-title').value;
-      renderPins(); saveSoon();
+      refreshPinShare(p); renderPins(); saveSoon();
     });
     $('pin-memo').addEventListener('input', () => {
-      const p = curPin(); if (!p || !state.edit) return;
+      const p = curPin(); if (!p || !state.edit || isReflected(p)) return;
       p.memo = $('pin-memo').value; saveSoon();
     });
     $('btn-save-pin').onclick = () => { if (!state.edit) return; save(); closeMemo(); };
     $('btn-delete-pin').onclick = () => {
       if (!state.edit) return;
-      const p = curPin(); if (!p) return;
+      const p = curPin(); if (!p || isReflected(p)) return;
       if (p.title.trim() && !confirm(`ピン「${p.title}」を削除しますか？`)) return;
       state.pins = state.pins.filter(x => x !== p);
       state.selectedPinId = null;
       save(); closeMemo(); renderPins();
       showToast('ピンを削除しました');
     };
+    $('btn-share-pin').onclick = () => {
+      const p = curPin();
+      if (!p || !p.title.trim() || (isHistory() && !isReflected(p))) return;
+      if (p.inHistory) {
+        delete p.inHistory;
+        if (isHistory()) { state.selectedPinId = null; closeMemo(); }
+        showToast('世界史への反映を解除しました');
+      } else { p.inHistory = true; showToast('世界史にも表示しました'); }
+      save(); renderPins();
+      if (state.panel === 'pin') refreshPinShare(p);
+    };
     const kc = $('kind-chips');
     KINDS.forEach(k => {
       const b = document.createElement('button');
       b.dataset.kind = k.id; b.textContent = k.name;
       b.onclick = () => {
-        const p = curPin(); if (!p || !state.edit) return;
+        const p = curPin(); if (!p || !state.edit || isReflected(p) || (!isHistory() && k.id === 'ruin')) return;
         p.kind = k.id; save(); markKinds(); renderPins();
       };
       kc.appendChild(b);
@@ -5904,9 +6073,10 @@ JSONのみで回答してください（説明文・コードブロックは禁�
   // クラウドへの保存は「上書き」だけ。ここでは「未保存」の印を付けるだけ
   function markDirty() { sync.ver++; lsSet('wn-sync-dirty', '1'); lsSet('wn-pristine', '0'); }
 
-  const hasLocalData = () => lsGet('wn-pristine', '0') !== '1' && (state.pins.length || Object.keys(state.countries).length || state.folders.length || state.layers.length > 1 ||
-    Object.values(state.rankings).some(e => e.items.length) ||
-    state.layers.some(l => l.strokes.length || l.fills.length || l.stamps.length || l.texts.length || l.notes.length));
+  const modeHasData = m => m.pins.length || Object.keys(m.countries).length || m.folders.length || m.layers.length > 1 ||
+    m.layers.some(l => l.strokes.length || l.fills.length || l.stamps.length || l.texts.length || l.notes.length);
+  const hasLocalData = () => lsGet('wn-pristine', '0') !== '1' && (modeHasData(geography()) || modeHasData(history()) ||
+    Object.values(state.rankings).some(e => e.items.length));
 
   async function push() {
     if (!sync.on || !sync.ref) return false;
@@ -5918,9 +6088,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     try {
       // 全角などは \uXXXX に（チャンク分割で文字が壊れないよう純ASCIIにする）
       const payload = {
-        v: 5, pins: state.pins, layers: state.layers, folders: state.folders, order: state.order,
-        countries: state.countries, guides: state.guides, showRivers: state.showRivers, showClimate: state.showClimate,
-        rankings: state.rankings, stats: state.stats, quizReview: state.quizReview
+        ...notesPayload(), rankings: state.rankings, stats: state.stats, quizReview: state.quizReview
       };
       const str = JSON.stringify(payload)
         .replace(/[\u007f-\uffff]/g, c => '\\u' + ('0000' + c.charCodeAt(0).toString(16)).slice(-4));
@@ -5977,7 +6145,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       state.undo.length = 0; state.redo.length = 0;
       try { if (typeof mcache !== 'undefined' && mcache.clear) mcache.clear(); } catch (e) {}
       if (typeof invalidateStrokeCache === 'function') invalidateStrokeCache();
-      applyData(d);
+      applyAllData(d);
       // 世界統計の情報がない古い保存内容なら、今の内容を残す
       if (d.stats !== undefined) state.stats = cleanStats(d.stats);
       if (Array.isArray(d.quizReview)) state.quizReview = d.quizReview.filter(x => typeof x === 'string');
@@ -5986,19 +6154,10 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       lsSet(STATS_KEY, JSON.stringify(state.stats));
       lsSet(QUIZ_REVIEW_KEY, JSON.stringify(state.quizReview));
       lsSet('wn-pristine', '0');
-      lsSet(KEY, JSON.stringify({
-        v: 5, pins: state.pins, layers: state.layers, folders: state.folders, order: state.order,
-        countries: state.countries, guides: state.guides, showRivers: state.showRivers, showClimate: state.showClimate
-      }));
+      lsSet(KEY, JSON.stringify(notesPayload()));
       sync.rev = h.rev; sync.lastN = h.n; lsSet('wn-sync-rev', h.rev); lsSet('wn-sync-dirty', '0');
       if (dataReady) {
-        applyGuides();
-        try {
-          const clim = svgBase.select('.climate');
-          if (!clim.empty()) clim.classed('off', !state.showClimate);
-        } catch (e) {}
-        if (typeof updateClimateLegend === 'function') updateClimateLegend();
-        renderFills(); renderMemoMarks(); renderPins(); renderNotes(); redraw(); updateUI();
+        refreshModeMap(); updateUI();
         if (state.panel === 'layer') renderLayers();
         if (state.panel === 'stats') { st.view = 'list'; st.itemId = null; renderStats(); }
       }

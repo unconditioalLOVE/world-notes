@@ -58,7 +58,7 @@ input::selection, textarea::selection { background: rgba(0, 0, 0, 0.15); }
   -webkit-user-select: none;
 }
 #map-container.editing { cursor: crosshair; }
-#map-container.panning { cursor: grabbing; }
+#map-container.panning, #map-container.pin-moving { cursor: grabbing; }
 
 #svg-base, #svg-lines, #svg-guides, #svg-pins, #canvas-below, #canvas-above, #canvas-top {
   position: absolute;
@@ -95,6 +95,8 @@ input::selection, textarea::selection { background: rgba(0, 0, 0, 0.15); }
 
 /* ---------- ピン（画面座標で描画：拡大しても潰れない） ---------- */
 .pin .halo { fill: #fff; stroke: #fff; stroke-width: 1.5; }
+.pin.moving .halo { stroke: #111; stroke-width: 2; r: 10px; }
+#app.history-mode .pin.moving .halo { stroke: #80521f; }
 .pin .dot { fill: #111; }
 .pin .cap { fill: #8fd8c0; stroke: #3d8f77; stroke-width: 1.2; }
 .pin .ring { fill: #fff; stroke: #111; stroke-width: 1.8; }
@@ -1169,3 +1171,42 @@ input[readonly], textarea[readonly] {
 #quiz-map-label small { font-size: 11px; color: var(--muted); line-height: 1.3; }
 #quiz-map-label strong { font-size: 17px; line-height: 1.3; }
 #quiz-float.hidden ~ #quiz-map-label, #quiz-map-label:empty { display: none; }
+
+/* 地理・世界史の切替（レイヤーとは独立した上部UI） */
+#map-mode-switch {
+  position: absolute; top: calc(8px + env(safe-area-inset-top)); left: 50%;
+  transform: translateX(-50%); z-index: 34;
+  background: #fff; border: 1px solid #ddd; box-shadow: var(--shadow);
+}
+#map-mode-switch button { min-width: 58px; padding: 7px 11px; }
+#app.quiz-playing #map-mode-switch { display: none; }
+@media (min-width: 1025px) {
+  #app.panel-open #map-mode-switch { left: calc((100% - var(--panel-w)) / 2); }
+}
+#app.history-mode {
+  --ocean: #d9d7c9;
+  --land: #f3e5c8;
+  --border: #887456;
+  --river: #809da3;
+}
+#app.history-mode .lake { stroke: #9caaa8; }
+#app.history-mode .pin .cap { fill: #c9974d; stroke: #80521f; }
+#app.history-mode .pin .dot { fill: #493522; }
+#app.history-mode .pin .ruin { fill: #9b5139; stroke: #663a28; stroke-width: 1; }
+#app.history-mode .pin .lbl { fill: #38271c; }
+.pin.kind-ruin .lbl { display: inline; }
+#app.history-mode #map-mode-switch button.active { background: #765334; }
+#app.history-mode .kind-chips button.active { background: #765334; border-color: #765334; }
+#app.history-mode .kind-chips button[data-kind="ruin"].active { background: #8e4835; border-color: #8e4835; }
+#app.history-mode #pin-v-badge { background: #f5e9d4; border-color: #a37639; color: #67451e; }
+#app.history-mode #pin-v-badge[data-kind="ruin"] { background: #f4e3d9; border-color: #a15c48; color: #783c29; }
+#app.history-mode .geo-only,
+#app.history-mode #view-stats,
+#app.history-mode #view-quiz,
+#app.history-mode #seg-sub [data-sub="stamp"],
+#app.history-mode #seg-eraser [data-er="stamp"] { display: none !important; }
+#kind-chips button:disabled { cursor: default; }
+.pin-share-section:has(#btn-share-pin.hidden) { display: none; }
+.pin-share-section .chip-btn { width: 100%; }
+#btn-share-pin[aria-pressed="true"] { border-color: #a37639; color: #67451e; background: #f5e9d4; }
+#btn-share-pin:disabled { opacity: .45; cursor: default; }
