@@ -5,7 +5,7 @@
    * 定数
    * ======================================================= */
   const W = 1000;                       // 投影の基準サイズ（画面サイズに依存しない固定投影）
-  const BUILD = '2026-11-30-v44';
+  const BUILD = '2026-11-30-v45';
   const KEY = 'world-notes-v4';
   const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
   const TAP_DIST = 8;
@@ -4851,6 +4851,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     setQuizPlaying(true);
     $('pq-home')?.classList.add('hidden');
     $('quiz-panel')?.classList.add('hidden');
+    $('pq-float')?.classList.remove('hidden');
     $('app').classList.remove('panel-open');
     $('app').classList.add('pq-playing');
     svgLines.select('.rivers').classed('off', false);      // クイズ中は川も表示
@@ -4877,13 +4878,12 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     $('pq-answer-memo').classList.add('hidden');
     $('pq-result').classList.add('hidden');
     $('btn-pq-reveal').classList.remove('hidden');
-    // 出題ピンが画面外・下の操作バーの裏なら、拡大率はそのままで中央へ寄せる
+    // 毎問、出題ピン付近を拡大して中央に表示（その後は自由に動かせる）
     const t = state.transform, m = projection([p.lon, p.lat]);
-    const sx = t.x + m[0] * t.k, sy = t.y + m[1] * t.k;
-    if (sx < 30 || sx > sw - 30 || sy < 70 || sy > sh - 200) {
-      t.x += sw / 2 - sx; t.y += (sh - 180) / 2 - sy;
-      clampTf();
-    }
+    t.k = state.k0 * 5;
+    t.x = sw / 2 - m[0] * t.k;
+    t.y = (sh - 180) / 2 - m[1] * t.k;
+    clampTf();
     applyTf();
     renderPins();
   }
