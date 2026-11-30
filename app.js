@@ -5,7 +5,7 @@
    * 定数
    * ======================================================= */
   const W = 1000;                       // 投影の基準サイズ（画面サイズに依存しない固定投影）
-  const BUILD = '2026-11-30-v42';
+  const BUILD = '2026-11-30-v43';
   const KEY = 'world-notes-v4';
   const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
   const TAP_DIST = 8;
@@ -642,6 +642,12 @@
   const geography = () => isHistory() ? modes.geo : state;
   const history = () => isHistory() ? state : modes.history;
   const isReflected = p => isHistory() && !!p && geography().pins.includes(p);
+  // 世界史に反映したピン：位置は地理と共有、名前・メモは世界史側だけで編集（p.h に保存。未編集なら地理の内容を表示）
+  const pinTitle = p => (isReflected(p) && p.h && typeof p.h.title === 'string') ? p.h.title : (p.title || '');
+  const pinMemo = p => (isReflected(p) && p.h && typeof p.h.memo === 'string') ? p.h.memo : (p.memo || '');
+  function setPinText(p, field, v) {
+    if (isReflected(p)) { if (!p.h) p.h = {}; p.h[field] = v; } else p[field] = v;
+  }
   const visiblePins = () => isHistory()
     ? state.pins.concat(geography().pins.filter(p => p.inHistory)) : state.pins;
   function notesPayload() {
@@ -788,7 +794,9 @@
         id: p.id || 'P' + uid(), lon: p.lon, lat: p.lat,
         title: p.title || '', memo: p.memo || '',
         kind: p.kind === 'capital' ? 'capital' : (isHistory() && p.kind === 'ruin' ? 'ruin' : 'normal'),
-        ...(!isHistory() && p.inHistory === true ? { inHistory: true } : {})
+        ...(!isHistory() && p.inHistory === true ? { inHistory: true } : {}),
+        ...(!isHistory() && p.h && typeof p.h === 'object'
+          ? { h: { ...(typeof p.h.title === 'string' ? { title: p.h.title } : {}), ...(typeof p.h.memo === 'string' ? { memo: p.h.memo } : {}) } } : {})
       }));
     const kInit = Math.max(window.innerWidth, 320) / W;
     state.layers = (Array.isArray(d.layers) && d.layers.length ? d.layers : [blankLayer('メモ')]).map(l => ({
@@ -1156,7 +1164,7 @@
 
   // メモのある国は枠を少し太くする（塗らないので川が隠れない）
   function renderMemoMarks() {
-    svgLines.selectAll('.border').classed('has-memo', d => hasCountryNote(state.countries[d._key]));
+    svgLines.selectAll('.border').classed('has-memo', d => hasCountryNote(countryFor(d._key)));
   }
 
   function renderHighlight() {
@@ -1183,12 +1191,12 @@
     all.attr('class', d => `pin kind-${d.kind || 'normal'}`);
     all.each(function (d) {
       const g = d3.select(this);
-      const sig = (d.kind || 'normal') + '|' + (d.title || '') + '|' + (d.id === state.selectedPinId ? '1' : '0');
+      const sig = (d.kind || 'normal') + '|' + pinTitle(d) + '|' + (d.id === state.selectedPinId ? '1' : '0');
       if (this._sig === sig) return; // 内容が同じならDOMを作り直さない
       this._sig = sig;
       g.html(pinShape(d.kind));
       if (d.id === state.selectedPinId) g.append('circle').attr('class', 'sel').attr('r', 11);
-      if (d.title) g.append('text').attr('class', 'lbl').attr('x', 11).attr('y', 4).text(d.title);
+      if (pinTitle(d)) g.append('text').attr('class', 'lbl').attr('x', 11).attr('y', 4).text(pinTitle(d));
     });
     positionPins();
   }
@@ -2327,11 +2335,11 @@
   function openPin(pin) {
     closeMemo(true);
     state.selectedPinId = pin.id;
-    $('pin-title').value = pin.title;
-    $('pin-memo').value = pin.memo;
-    $('pin-v-title').textContent = pin.title || '（無題）';
-    const memo = (pin.memo || '').trim();
-    $('pin-v-memo').textContent = pin.memo;
+    $('pin-title').value = pinTitle(pin);
+    $('pin-memo').value = pinMemo(pin);
+    $('pin-v-title').textContent = pinTitle(pin) || '（無題）';
+    const memo = pinMemo(pin).trim();
+    $('pin-v-memo').textContent = pinMemo(pin);
     $('pin-v-memo').classList.toggle('hidden', !memo);
     $('pin-v-badge').textContent = pin.kind === 'ruin' ? '遺跡' : '首都';
     $('pin-v-badge').dataset.kind = pin.kind;
@@ -2344,9 +2352,9 @@
 
   function refreshPinShare(p) {
     const reflected = isReflected(p);
-    $('pin-title').readOnly = reflected;
-    $('pin-memo').readOnly = reflected;
-    $('btn-save-pin').classList.toggle('hidden', reflected);
+    $('pin-title').readOnly = false;
+    $('pin-memo').readOnly = false;
+    $('btn-save-pin').classList.remove('hidden');
     $('btn-delete-pin').classList.toggle('hidden', reflected);
     const b = $('btn-share-pin');
     b.classList.toggle('hidden', !p || (isHistory() && !reflected));
@@ -2534,7 +2542,8 @@
         const z = clamp(isFinite(m.z) ? m.z : 0, 0, blocks.length);
         blocks.splice(z, 0, cleanBlock({ id: 'memo0', type: 'memo', text: e.memo, x: m.x, y: m.y, w: m.w, h: m.h }));
       }
-      if (blocks.length) out[k] = { blocks };
+      const own = isHistory() && e.own === true;       // 世界史で空にした国（地理のメモを表示しない印）
+      if (blocks.length || own) out[k] = own ? { own: true, blocks } : { blocks };
     });
     return out;
   }
@@ -2542,11 +2551,20 @@
   function hasCountryNote(e) { return !!(e && e.blocks && e.blocks.some(cvHasContent)); }
 
   // 編集中の国のデータ。create=true なら（空でも）作る
+  // 世界史モード：未編集の国は地理の国メモを表示し、編集を始めた時点でその内容を世界史側にコピーして以後は独立
+  function countryFor(key) {
+    return state.countries[key] || (isHistory() ? geography().countries[key] : undefined);
+  }
   function cvEntry(create) {
     const key = state.selectedCountryKey;
     if (!key) return null;
     let e = state.countries[key];
-    if (!e && create) e = state.countries[key] = {};
+    if (!e && isHistory()) {
+      const g = geography().countries[key];
+      if (g && state.edit) e = state.countries[key] = { own: true, blocks: JSON.parse(JSON.stringify(g.blocks || [])) };
+      else if (g) return g;                       // 閲覧のみ（書き換えない）
+    }
+    if (!e && create) e = state.countries[key] = isHistory() ? { own: true, blocks: [] } : {};
     return e || null;
   }
   const cvFind = id => { const e = cvEntry(); return e && (e.blocks || []).find(b => b.id === id); };
@@ -2556,6 +2574,16 @@
     const key = state.selectedCountryKey, e = key && state.countries[key];
     if (!e) return;
     const all = e.blocks || [], keep = all.filter(cvHasContent);
+    if (isHistory()) {
+      const g = geography().countries[key];
+      if (g && keep.length && JSON.stringify(keep) === JSON.stringify(g.blocks)) {
+        delete state.countries[key]; renderMemoMarks(); saveSoon(); return;     // 変更なし→地理の表示に戻す
+      }
+      if (!keep.length && g) {
+        if (e.own && !all.length) return;
+        state.countries[key] = { own: true, blocks: [] }; renderMemoMarks(); saveSoon(); return;   // 世界史では空
+      }
+    }
     if (keep.length && keep.length === all.length) return;
     if (keep.length) e.blocks = keep; else delete state.countries[key];
     renderMemoMarks(); saveSoon();
@@ -5873,13 +5901,13 @@ JSONのみで回答してください（説明文・コードブロックは禁�
 
     $('btn-close-pin').onclick = () => closeMemo();
     $('pin-title').addEventListener('input', () => {
-      const p = curPin(); if (!p || !state.edit || isReflected(p)) return;
-      p.title = $('pin-title').value;
+      const p = curPin(); if (!p || !state.edit) return;
+      setPinText(p, 'title', $('pin-title').value);
       refreshPinShare(p); renderPins(); saveSoon();
     });
     $('pin-memo').addEventListener('input', () => {
-      const p = curPin(); if (!p || !state.edit || isReflected(p)) return;
-      p.memo = $('pin-memo').value; saveSoon();
+      const p = curPin(); if (!p || !state.edit) return;
+      setPinText(p, 'memo', $('pin-memo').value); saveSoon();
     });
     $('btn-save-pin').onclick = () => { if (!state.edit) return; save(); closeMemo(); };
     $('btn-delete-pin').onclick = () => {
@@ -6303,6 +6331,11 @@ JSONのみで回答してください（説明文・コードブロックは禁�
    * ======================================================= */
   async function boot() {
     load();
+    // アプリを閉じる・落とす・バックグラウンドに回る瞬間に、保存待ちの内容を必ず書き込む
+    const flushSave = () => { try { finalizeText(); } catch (_) { /* noop */ } save(); };
+    window.addEventListener('pagehide', flushSave);
+    window.addEventListener('beforeunload', flushSave);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) flushSave(); });
     size();
     bind();
     updateUI();
