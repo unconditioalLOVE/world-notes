@@ -5,7 +5,7 @@
    * 定数
    * ======================================================= */
   const W = 1000;                       // 投影の基準サイズ（画面サイズに依存しない固定投影）
-  const BUILD = '2026-11-30-v45';
+  const BUILD = '2026-12-01-v46';
   const KEY = 'world-notes-v4';
   const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
   const TAP_DIST = 8;
@@ -589,6 +589,7 @@
 
   const sync = { on: false, user: null, db: null, auth: null, ref: null, rev: 0, lastN: 0, timer: null, busy: false, pulling: false, ver: 0, status: 'signedout', extra: '' };
   let saveTimer = null;
+  let restoring = false;   // バックアップ復元中は保存しない（再読込時の保存で復元内容が上書きされるのを防ぐ）
   function saveSoon() { clearTimeout(saveTimer); saveTimer = setTimeout(save, 300); }
 
   /* =========================================================
@@ -701,6 +702,7 @@
 
   function save() {
     clearTimeout(saveTimer);
+    if (restoring) return;
     try {
       localStorage.setItem(KEY, JSON.stringify(notesPayload()));
       localStorage.setItem(RANK_KEY, JSON.stringify(state.rankings));
@@ -6102,13 +6104,14 @@ JSONのみで回答してください（説明文・コードブロックは禁�
         if (!d || typeof d !== 'object' || !Array.isArray(d.layers)) throw new Error('bad');
         if (!confirm('現在のデータをバックアップの内容に置き換えますか？')) return;
         const { rankings, stats, quizReview, ...notes } = d;
+        restoring = true;
         localStorage.setItem(KEY, JSON.stringify(notes));
         if (rankings !== undefined) localStorage.setItem(RANK_KEY, JSON.stringify(cleanRankings(rankings)));   // 古いバックアップならランキングは残す
         if (stats !== undefined) localStorage.setItem(STATS_KEY, JSON.stringify(stats));
         if (quizReview !== undefined) localStorage.setItem(QUIZ_REVIEW_KEY, JSON.stringify(quizReview));
         markDirty();                          // 復元した内容は「上書き」でクラウドに保存する
         location.reload();
-      } catch { showToast('バックアップファイルを読み込めませんでした'); }
+      } catch { restoring = false; showToast('バックアップファイルを読み込めませんでした'); }
     };
     $('btn-close-sync').onclick = () => setPanel(null);
     $('btn-sync-login').onclick = () => authAct('login');
