@@ -4147,6 +4147,13 @@
     $('gemini-model-custom').classList.add('hidden');
     $('gemini-key').value = gemGet(GEM_KEY);
     $('gemini-search').checked = gemGet(GEM_SEARCH) === '1';
+    updateGeminiBadge();
+  }
+  function updateGeminiBadge() {
+    const b = $('gemini-badge'); if (!b) return;
+    const ok = !!gemGet(GEM_KEY);
+    b.textContent = ok ? '設定済み' : '未設定';
+    b.classList.toggle('on', ok);
   }
   function geminiStatus(msg) { const el = $('gemini-status'); if (el) el.textContent = msg || ''; }
   function chosenGeminiModel() {
@@ -4223,6 +4230,7 @@
     if (!confirm('この端末に保存したGemini APIキーを削除しますか？')) return;
     gemSet(GEM_KEY, '');
     $('gemini-key').value = '';
+    updateGeminiBadge();
     geminiStatus('キーを削除しました');
   }
   function bindGeminiSettings() {
@@ -5994,7 +6002,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     const btnAccount = $('btn-account');
     if (btnAccount) btnAccount.onclick = () => {
       if (state.panel === 'sync') setPanel(null);
-      else { closeMemo(true); setPanel('sync'); renderSyncPanel(); renderGeminiSettings(); const bl = $('build-label'); if (bl) bl.textContent = 'アプリのバージョン：' + BUILD; }
+      else { closeMemo(true); setPanel('sync'); renderSyncPanel(); renderGeminiSettings(); $('loco-toggle').checked = loco.on; const bl = $('build-label'); if (bl) bl.textContent = 'アプリのバージョン：' + BUILD; }
     };
     $('btn-add-layer').onclick = () => {
       if (!state.edit) return;
@@ -6492,5 +6500,365 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     window.addEventListener('focus', checkUpdate);
   }
 
+  /* =========================================================
+   * LOCO（AIアシスタント）
+   *  - アカウントでオン/オフ。画面に丸い玉が出て、画面の左右の端に磁石のように吸着する
+   *  - 吸着している間は、押しても反応しない（端から引き離すと自由に動く）
+   *  - 玉を押す（吸着していない時だけ）と会話パネルが開く
+   *  - ピンの追加・移動・編集・削除は、すべて取り消し（undo）の履歴に積む
+   *  - AIの中身は未接続。LOCO.setBrain(fn) で後から差し込める
+   * ======================================================= */
+  const LOCO_ON = 'wn-loco', LOCO_POS = 'wn-loco-pos';
+  const loco = { on: false, chatOpen: false, brain: null, started: false, wake: () => {}, sleep: () => {}, placeChat: () => {}, log: [] };
+
+  /* ---------- ピン操作（すべて取り消し可） ---------- */
+  const locoLL = (lon, lat) => {
+    lon = Number(lon); lat = Number(lat);
+    if (!Number.isFinite(lon) || !Number.isFinite(lat) || Math.abs(lon) > 180 || Math.abs(lat) > 85) return null;
+    return [round4(lon), round4(lat)];
+  };
+  const locoSnap = p => ({ title: p.title, memo: p.memo, kind: p.kind, h: p.h ? { ...p.h } : undefined });
+  const locoRestore = (p, s) => { p.title = s.title; p.memo = s.memo; p.kind = s.kind; if (s.h) p.h = { ...s.h }; else delete p.h; };
+  function locoFindPin(ref) {
+    const pins = visiblePins();
+    const byId = pins.find(p => p.id === ref);
+    if (byId) return { pin: byId };
+    const n = String(ref || '').trim().normalize('NFKC');
+    if (!n) return { error: 'ピンの名前を指定してください' };
+    const hit = pins.filter(p => pinTitle(p).normalize('NFKC') === n);
+    if (hit.length === 1) return { pin: hit[0] };
+    if (hit.length > 1) return { error: `「${n}」というピンが${hit.length}個あります。どれか分かりません` };
+    return { error: `「${n}」というピンが見つかりません` };
+  }
+  // 1つの操作を「すぐ実行して」undo/redo の部品を返す
+  const locoOps = {
+    add_pin(o) {
+      const title = String(o.title || '').trim();
+      if (!title) return { error: 'ピンの名前が必要です' };
+      const ll = locoLL(o.lon, o.lat);
+      if (!ll) return { error: '座標が範囲外です（経度 -180〜180、緯度 -85〜85）' };
+      const kind = o.kind === 'capital' ? 'capital' : (isHistory() && o.kind === 'ruin' ? 'ruin' : 'normal');
+      const pin = { id: 'P' + uid(), lon: ll[0], lat: ll[1], title, memo: String(o.memo || ''), kind };
+      const act = {
+        redo() { if (!state.pins.includes(pin)) state.pins.push(pin); },
+        undo() { state.pins = state.pins.filter(p => p !== pin); if (state.selectedPinId === pin.id) { state.selectedPinId = null; if (state.panel === 'pin') setPanel(null); } }
+      };
+      act.redo();
+      return { act, msg: `ピン「${title}」を追加しました（緯度 ${ll[1]}、経度 ${ll[0]}）`, pin };
+    },
+    move_pin(o) {
+      const f = locoFindPin(o.pin); if (f.error) return f;
+      const ll = locoLL(o.lon, o.lat);
+      if (!ll) return { error: '座標が範囲外です（経度 -180〜180、緯度 -85〜85）' };
+      const p = f.pin, from = [p.lon, p.lat];
+      const act = { redo() { [p.lon, p.lat] = ll; }, undo() { [p.lon, p.lat] = from; } };
+      act.redo();
+      return { act, msg: `ピン「${pinTitle(p)}」を移動しました（緯度 ${ll[1]}、経度 ${ll[0]}）`, pin: p };
+    },
+    edit_pin(o) {
+      const f = locoFindPin(o.pin); if (f.error) return f;
+      const p = f.pin, before = locoSnap(p);
+      if (typeof o.title === 'string') {
+        if (!o.title.trim()) return { error: 'ピンの名前を空にはできません' };
+        setPinText(p, 'title', o.title.trim());
+      }
+      if (typeof o.memo === 'string') setPinText(p, 'memo', o.memo);
+      if (o.kind && !isReflected(p)) p.kind = o.kind === 'capital' ? 'capital' : (isHistory() && o.kind === 'ruin' ? 'ruin' : 'normal');
+      const after = locoSnap(p);
+      const act = { redo() { locoRestore(p, after); }, undo() { locoRestore(p, before); } };
+      return { act, msg: `ピン「${pinTitle(p)}」を書き換えました`, pin: p };
+    },
+    delete_pin(o) {
+      const f = locoFindPin(o.pin); if (f.error) return f;
+      const p = f.pin, idx = state.pins.indexOf(p);
+      if (idx < 0) return { error: `「${pinTitle(p)}」は世界史に反映されたピンです。地理モードで削除してください` };
+      const act = {
+        redo() { state.pins = state.pins.filter(x => x !== p); if (state.selectedPinId === p.id) { state.selectedPinId = null; if (state.panel === 'pin') setPanel(null); } },
+        undo() { if (!state.pins.includes(p)) state.pins.splice(clamp(idx, 0, state.pins.length), 0, p); }
+      };
+      act.redo();
+      return { act, msg: `ピン「${pinTitle(p)}」を削除しました`, pin: p };
+    },
+    focus_pin(o) {
+      const f = locoFindPin(o.pin); if (f.error) return f;
+      locoFocus(f.pin.lon, f.pin.lat);
+      return { msg: `ピン「${pinTitle(f.pin)}」に移動しました`, pin: f.pin };
+    }
+  };
+  function locoFocus(lon, lat) {
+    try {
+      const m = projection([lon, lat]), t = state.transform;
+      t.x = sw / 2 - m[0] * t.k; t.y = sh / 2 - m[1] * t.k;
+      applyTf();
+    } catch (_) { /* noop */ }
+  }
+  // 複数の操作を1回の「取り消し」にまとめて実行する。結果は [{ok,msg}] ＋ まとめた操作
+  function locoRun(ops) {
+    const done = [], results = [];
+    for (const o of Array.isArray(ops) ? ops : []) {
+      const fn = locoOps[o && o.type];
+      if (!fn) { results.push({ ok: false, msg: '知らない操作です：' + (o && o.type) }); continue; }
+      const r = fn(o);
+      if (r.error) { results.push({ ok: false, msg: r.error }); continue; }
+      if (r.act) done.push(r.act);
+      results.push({ ok: true, msg: r.msg });
+      if (o.type === 'add_pin' || o.type === 'move_pin') locoFocus(r.pin.lon, r.pin.lat);
+    }
+    let comp = null;
+    if (done.length) {
+      let first = true;   // すでに実行済みなので、最初の redo は何もしない
+      comp = {
+        loco: true,
+        redo() { if (first) { first = false; return; } done.forEach(a => a.redo()); },
+        undo() { [...done].reverse().forEach(a => a.undo()); }
+      };
+      perform(comp, 'loco');
+    }
+    return { results, act: comp };
+  }
+  const locoCanUndo = () => { const a = state.undo[state.undo.length - 1]; return !!(a && a.loco); };
+  function locoUndoLast() {
+    if (!locoCanUndo()) { showToast('LOCOの操作はありません（ほかの操作が後にあります）'); return false; }
+    undo();
+    return true;
+  }
+
+  /* ---------- 会話 ---------- */
+  function locoAdd(kind, text, act) {
+    const log = $('loco-log'); if (!log) return;
+    const d = document.createElement('div');
+    d.className = 'lc-msg ' + kind;
+    d.textContent = text;
+    if (act) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'lc-undo-one'; b.textContent = '取り消す';
+      b.onclick = () => {
+        if (state.undo[state.undo.length - 1] !== act) { showToast('後の操作があるため、新しい方から取り消してください'); return; }
+        undo(); b.disabled = true; b.textContent = '取り消しました';
+        locoSyncUndoBtn();
+      };
+      d.append(b);
+    }
+    log.append(d);
+    log.scrollTop = log.scrollHeight;
+  }
+  const locoSyncUndoBtn = () => { const b = $('loco-undo'); if (b) b.disabled = !locoCanUndo(); };
+
+  // 動作確認用の手入力コマンド（AIがつながるまでの代わり）。緯度→経度の順
+  function locoCommand(text) {
+    const t = text.trim().split(/\s+/), cmd = t[0].toLowerCase();
+    if (cmd === '/undo') return locoUndoLast() ? { reply: '取り消しました' } : { reply: '取り消せるLOCOの操作がありません' };
+    if (cmd === '/pin' || cmd === '/move') {
+      const lon = parseFloat(t[t.length - 1]), lat = parseFloat(t[t.length - 2]), name = t.slice(1, -2).join(' ');
+      if (t.length < 4 || !name) return { reply: `使い方：${cmd} 名前 緯度 経度\n例：${cmd} 東京 35.6895 139.6917` };
+      return { ops: [cmd === '/pin' ? { type: 'add_pin', title: name, lat, lon } : { type: 'move_pin', pin: name, lat, lon }] };
+    }
+    if (cmd === '/del') {
+      const name = t.slice(1).join(' ');
+      return name ? { ops: [{ type: 'delete_pin', pin: name }] } : { reply: '使い方：/del 名前' };
+    }
+    return null;
+  }
+  async function locoAsk(text) {
+    const c = text.startsWith('/') ? locoCommand(text) : null;
+    if (c) return c;
+    if (loco.brain) return loco.brain(text, { pins: visiblePins().map(p => ({ id: p.id, title: pinTitle(p), lon: p.lon, lat: p.lat })), mode: state.mode });
+    return { reply: 'AIにはまだつながっていません。\n動作確認用に、次の入力が使えます（緯度 経度の順）。\n/pin 名前 緯度 経度\n/move 名前 緯度 経度\n/del 名前\n/undo' };
+  }
+  let locoBusy = false;
+  async function locoSend(text) {
+    text = String(text || '').trim();
+    if (!text || locoBusy) return;
+    locoBusy = true;
+    locoAdd('me', text);
+    try {
+      const r = await locoAsk(text);
+      if (r.reply) locoAdd('bot', r.reply);
+      if (r.ops && r.ops.length) {
+        const { results, act } = locoRun(r.ops);
+        results.forEach((x, i) => locoAdd(x.ok ? 'act' : 'err', x.msg, x.ok && i === results.findIndex(y => y.ok) ? act : null));
+        locoSyncUndoBtn();
+      }
+    } catch (e) {
+      locoAdd('err', 'うまくいきませんでした：' + ((e && e.message) || e));
+    } finally { locoBusy = false; }
+  }
+  function locoOpenChat() {
+    const el = $('loco-chat'); if (!el) return;
+    loco.chatOpen = true; el.classList.remove('hidden');
+    loco.placeChat();
+    if (!loco.log.length) { loco.log.push(1); locoAdd('bot', 'こんにちは、ロコです。地理のことや、地図のピンのことを聞いたり頼んだりできます。\n（AIにはまだつながっていません）'); }
+    locoSyncUndoBtn();
+    const inp = $('loco-input'); if (inp && window.innerWidth >= 700) inp.focus();
+  }
+  function locoCloseChat() { loco.chatOpen = false; $('loco-chat')?.classList.add('hidden'); }
+
+  /* ---------- 玉（磁石で端に吸着） ---------- */
+  function locoStart() {
+    if (loco.started) return;
+    const cv = $('loco-canvas'), hit = $('loco-hit'), chat = $('loco-chat');
+    if (!cv || !hit || !chat) return;
+    loco.started = true;
+    const g = cv.getContext('2d');
+    let W = innerWidth, H = innerHeight, dpr = 1;
+    const SNAP = 85, DETACH = 120;
+    let x = 44, y = H * 0.55, r = 26, vx = 0, vy = 0, vr = 0, tx = x, ty = y, side = 0, mem = 0, vm = 0, edgeY = y;
+    let down = false, px = 0, py = 0, ox = 0, oy = 0, last = 0, travel = 0, t0 = 0, stuckAtDown = false, justSnapped = false, drawSide = 1;
+    let raf = 0, idle = 0, err = 1;
+    const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
+
+    function fit() {
+      W = window.innerWidth; H = window.innerHeight; dpr = Math.min(2, window.devicePixelRatio || 1);
+      cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    function restore() {
+      let p = null;
+      try { p = JSON.parse(lsGet(LOCO_POS, 'null')); } catch { p = null; }
+      if (p && Number.isFinite(p.y)) {
+        y = clampN(p.y * H, 32, H - 32); ty = y; edgeY = y;
+        if (p.side) { side = p.side < 0 ? -1 : 1; x = tx = side < 0 ? 0 : W; r = 13; mem = 1; drawSide = side; }
+        else { x = tx = clampN((Number.isFinite(p.x) ? p.x : 0.1) * W, 26, W - 26); }
+      } else { x = tx = 44; y = ty = edgeY = H * 0.55; }
+    }
+    function savePos() { try { localStorage.setItem(LOCO_POS, JSON.stringify({ side, x: clampN(tx, 26, W - 26) / W, y: clampN(ty, 32, H - 32) / H })); } catch (_) { /* noop */ } }
+
+    function checkSnap() {
+      if (side) { if ((side < 0 ? tx : W - tx) > DETACH) side = 0; }
+      else if (tx <= SNAP) { side = -1; justSnapped = true; }
+      else if (tx >= W - SNAP) { side = 1; justSnapped = true; }
+    }
+    function update(dt) {
+      if (down) checkSnap();
+      const dist = side < 0 ? tx : W - tx;
+      const stretch = side && down ? clampN((dist - SNAP) / (DETACH - SNAP), 0, 1) : 0;
+      const goalX = side ? (side < 0 ? 0 : W) - side * 15 * stretch * stretch : clampN(tx, 18, W - 18);
+      const goalR = side ? 13 + 3 * stretch * stretch : 26;
+      const goalY = clampN(ty, 30, H - 30);
+      const k = side ? 1600 : 430;
+      if (justSnapped) { vx = 0; justSnapped = false; }
+      vx += (k * (goalX - x) - 2 * Math.sqrt(k) * .85 * vx) * dt;
+      vy += (440 * (goalY - y) - 38 * vy) * dt;
+      vr += (950 * (goalR - r) - 54 * vr) * dt;
+      x += vx * dt; y += vy * dt; r += vr * dt;
+      const want = side ? 1 + .16 * stretch : 0;
+      vm += (480 * (want - mem) - 37 * vm) * dt;
+      mem = clampN(mem + vm * dt, 0, 1.16);
+      if (side) edgeY += (y - edgeY) * Math.min(1, dt * 35);
+      err = Math.abs(goalX - x) + Math.abs(goalY - y) + Math.abs(goalR - r) + Math.abs(want - mem) * 10 + (side ? Math.abs(y - edgeY) : 0)
+        + Math.abs(vx) + Math.abs(vy) + Math.abs(vr) + Math.abs(vm) * 10;
+    }
+    function draw() {
+      g.clearRect(0, 0, W, H);
+      if (side) drawSide = side;
+      if (mem > .012) {
+        const a = drawSide < 0 ? 0 : W, s = -drawSide, yy = edgeY, length = 43 + 42 * mem, amp = 4 + 17 * mem;
+        g.beginPath();
+        g.moveTo(a, yy - length);
+        g.bezierCurveTo(a, yy - length * .38, a + s * amp, yy - length * .25, a + s * amp, yy);
+        g.bezierCurveTo(a + s * amp, yy + length * .25, a, yy + length * .38, a, yy + length);
+        g.closePath();
+        const m = g.createLinearGradient(a, 0, a + s * amp, 0);
+        m.addColorStop(0, 'rgba(43,42,44,.95)'); m.addColorStop(1, 'rgba(31,30,32,.9)');
+        g.fillStyle = m; g.globalAlpha = Math.min(1, mem * 1.5); g.fill(); g.globalAlpha = 1;
+      }
+      g.save(); g.translate(x, y);
+      const rr = Math.max(3, r);
+      g.beginPath(); g.arc(0, 0, rr, 0, Math.PI * 2); g.clip();
+      const base = g.createLinearGradient(-rr * .4, -rr, rr * .35, rr);
+      base.addColorStop(0, '#ffb0b1'); base.addColorStop(.31, '#fac4db'); base.addColorStop(.58, '#ff7385'); base.addColorStop(1, '#ffad79');
+      g.fillStyle = base; g.fillRect(-rr, -rr, 2 * rr, 2 * rr);
+      const wash = (cx, cy, sz, color) => {
+        const q = g.createRadialGradient(cx * rr, cy * rr, 0, cx * rr, cy * rr, sz * rr);
+        q.addColorStop(0, color); q.addColorStop(1, 'rgba(255,255,255,0)');
+        g.fillStyle = q; g.fillRect(-rr, -rr, 2 * rr, 2 * rr);
+      };
+      wash(.65, -.38, 1.04, 'rgba(171,208,239,.94)'); wash(-.56, -.60, .85, 'rgba(255,220,226,.86)');
+      wash(-.57, .31, 1.05, 'rgba(255,82,111,.78)'); wash(.42, .86, .8, 'rgba(255,190,119,.88)');
+      g.restore();
+      hit.style.transform = `translate(${(x - 32).toFixed(1)}px,${(y - 32).toFixed(1)}px)`;
+    }
+    function frame(t) {
+      raf = 0;
+      if (!loco.on) return;
+      const dt = Math.min(.04, (t - (last || t)) / 1000); last = t;
+      const n = Math.max(1, Math.ceil(dt / .006));
+      for (let i = 0; i < n; i++) update(dt / n);
+      draw();
+      if (!down && err < .06) idle++; else idle = 0;
+      if (idle > 12) { last = 0; return; }        // 止まったら描画ループを休ませる
+      raf = requestAnimationFrame(frame);
+    }
+    loco.wake = () => { idle = 0; if (!raf && loco.on) { last = 0; raf = requestAnimationFrame(frame); } };
+    loco.sleep = () => { if (raf) cancelAnimationFrame(raf); raf = 0; last = 0; };
+    loco.placeChat = () => chat.classList.toggle('at-right', x > W / 2);
+
+    hit.addEventListener('pointerdown', e => {
+      e.preventDefault(); e.stopPropagation();
+      down = true; stuckAtDown = !!side; t0 = performance.now();
+      px = e.clientX; py = e.clientY; ox = side ? 0 : x - px; oy = y - py; tx = px + ox; ty = py + oy; travel = 0;
+      try { hit.setPointerCapture(e.pointerId); } catch (_) { /* noop */ }
+      loco.wake();
+    });
+    hit.addEventListener('pointermove', e => {
+      if (!down) return;
+      travel += Math.hypot(e.clientX - px, e.clientY - py); px = e.clientX; py = e.clientY;
+      tx = clampN(px + ox, -12, W + 12); ty = clampN(py + oy, 32, H - 32);
+      loco.wake();
+    });
+    function end(e) {
+      if (!down) return;
+      checkSnap(); down = false;
+      if (!side) tx = clampN(tx, 26, W - 26);
+      const tap = e.type === 'pointerup' && travel < 8 && performance.now() - t0 < 600 && !stuckAtDown && !side;
+      savePos(); loco.wake();
+      if (tap) { if (loco.chatOpen) locoCloseChat(); else locoOpenChat(); }   // 吸着中は何も起きない
+    }
+    hit.addEventListener('pointerup', end);
+    hit.addEventListener('pointercancel', end);
+    hit.addEventListener('lostpointercapture', end);
+    hit.addEventListener('contextmenu', e => e.preventDefault());
+    window.addEventListener('resize', () => {
+      const ox0 = x / (W || 1), oy0 = y / (H || 1);
+      fit();
+      y = ty = edgeY = clampN(oy0 * H, 32, H - 32);
+      x = tx = side ? (side < 0 ? 0 : W) : clampN(ox0 * W, 26, W - 26);
+      loco.placeChat(); loco.wake();
+    });
+
+    fit(); restore();
+    loco.restorePos = () => { fit(); restore(); };
+  }
+
+  function locoApply() {
+    const on = loco.on;
+    ['loco-canvas', 'loco-hit'].forEach(id => $(id)?.classList.toggle('hidden', !on));
+    if (on) { locoStart(); loco.restorePos?.(); loco.wake(); }
+    else { loco.sleep(); locoCloseChat(); }
+    const t = $('loco-toggle'); if (t) t.checked = on;
+  }
+  function locoSet(on) {
+    loco.on = !!on;
+    lsSet(LOCO_ON, on ? '1' : '0');
+    locoApply();
+  }
+  function initLoco() {
+    loco.on = lsGet(LOCO_ON, '0') === '1';
+    $('loco-toggle')?.addEventListener('change', e => locoSet(e.target.checked));
+    $('loco-close')?.addEventListener('click', locoCloseChat);
+    $('loco-undo')?.addEventListener('click', () => { locoUndoLast(); locoSyncUndoBtn(); });
+    $('loco-form')?.addEventListener('submit', e => { e.preventDefault(); const i = $('loco-input'); const v = i.value; i.value = ''; locoSend(v); });
+    $('loco-input')?.addEventListener('keydown', e => e.stopPropagation());
+    $('btn-undo')?.addEventListener('click', () => setTimeout(locoSyncUndoBtn, 0));
+    $('btn-redo')?.addEventListener('click', () => setTimeout(locoSyncUndoBtn, 0));
+    locoApply();
+    // AIをつなぐ時の入口（今は未使用）
+    window.LOCO = {
+      setBrain(fn) { loco.brain = typeof fn === 'function' ? fn : null; document.querySelector('.lc-sub').textContent = loco.brain ? 'AI接続中' : 'AI未接続'; },
+      run: locoRun, find: locoFindPin, ops: Object.keys(locoOps)
+    };
+  }
+
+  initLoco();
   boot();
 })();
