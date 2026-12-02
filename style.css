@@ -1335,3 +1335,12 @@ input[readonly], textarea[readonly] {
 .st-table .qt-sw { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border: 1px solid rgba(0, 0, 0, 0.18); vertical-align: -1px; }
 .st-table .qt-act { white-space: nowrap; text-align: right; }
 .st-table .qt-act .chip-btn { padding: 4px 8px; font-size: 11px; margin-left: 4px; }
+
+/* v52: zoom-dependent pin symbols and collision-managed labels */
+.pin .halo, .pin .dot, .pin .cap, .pin .ruin { transform: scale(var(--pin-scale, 1)); }
+#app:not(.pq-playing) .pin .lbl { display: inline; font-size: calc(11px * var(--pin-scale, 1)); }
+#app.pq-playing.pq-revealed .pin.pq-target .lbl { visibility: visible !important; }
+#svg-marks .rmark:not(.r1):not(.r2) circle { fill: #fff; }
+#svg-marks .rmark:not(.r1):not(.r2) text { fill: #111; }
+#stats-metric-tabs { flex-wrap: wrap; }
+#stats-metric-tabs .danger { color: #b3261e; }
