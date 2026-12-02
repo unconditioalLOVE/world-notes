@@ -5,7 +5,7 @@
    * 定数
    * ======================================================= */
   const W = 1000;                       // 投影の基準サイズ（画面サイズに依存しない固定投影）
-  const BUILD = '2026-12-02-v59';
+  const BUILD = '2026-12-02-v60';
   const KEY = 'world-notes-v4';
   const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
   const TAP_DIST = 8;
@@ -478,7 +478,7 @@
     order: [],               // top-level [{t:'layer'|'folder', id}]
     selectedFolderId: null,
     countries: {},
-    guides: { equator: true, tropics: true, pins: true },
+    guides: { equator: true, tropics: true, pins: true, latitude: false, longitude: false },
     activeLayerId: null,
     selectedPinId: null,
     selectedCountryKey: null,
@@ -658,7 +658,7 @@
   function resetModeRuntime() {
     state.activeLayerId = null; state.selectedFolderId = null;
     state.undo = []; state.redo = []; state.sub = 'pen'; state.eraser = 'normal';
-    state.guides = { equator: true, tropics: true, pins: true };
+    state.guides = { equator: true, tropics: true, pins: true, latitude: false, longitude: false };
     state.showRivers = true; state.showClimate = false;
   }
   function applyAllData(d) {
@@ -834,7 +834,7 @@
     // ランキングの情報がない古い保存内容なら、今のランキングを残す
     if (d.rankings !== undefined) state.rankings = cleanRankings(d.rankings);
     if (d.guides && typeof d.guides === 'object') {
-      state.guides = { equator: d.guides.equator !== false, tropics: d.guides.tropics !== false, pins: d.guides.pins !== false };
+      state.guides = { equator: d.guides.equator !== false, tropics: d.guides.tropics !== false, pins: d.guides.pins !== false, latitude: d.guides.latitude === true, longitude: d.guides.longitude === true };
     }
     state.activeLayerId = state.layers.some(l => l.id === state.activeLayerId) ? state.activeLayerId : state.layers[0].id;
     if (typeof d.showRivers === 'boolean') state.showRivers = d.showRivers;
@@ -1086,6 +1086,24 @@
       tr.append('line').attr('class', 'g-tr').attr('x1', 0).attr('x2', W).attr('y1', yy(lat)).attr('y2', yy(lat));
       tr.append('text').attr('class', 'g-lbl g-tr-lbl').attr('x', 6).attr('y', yy(lat) - 1.6).text(name);
     });
+    // Independent coordinate guides, in the same Mercator projection as the map.
+    const latGrid = gw.append('g').attr('class', 'grp-lat');
+    const lonGrid = gw.append('g').attr('class', 'grp-lon');
+    const degree = (n, pos, neg) => n === 0 ? '0°' : `${Math.abs(n)}°${n > 0 ? pos : neg}`;
+    for (let lat = -75; lat <= 75; lat += 15) {
+      const y = yy(lat);
+      latGrid.append('line').attr('class', 'g-grid').attr('x1', 0).attr('x2', W).attr('y1', y).attr('y2', y);
+      [2, W - 2].forEach(x => latGrid.append('text').attr('class', 'g-grid-label')
+        .attr('x', x).attr('y', y + 6).attr('text-anchor', x < W / 2 ? 'start' : 'end').text(degree(lat, 'N', 'S')));
+    }
+    for (let lon = -180; lon <= 180; lon += 15) {
+      const x = (lon + 180) * W / 360;
+      lonGrid.append('line').attr('class', 'g-grid').attr('x1', x).attr('x2', x).attr('y1', 0).attr('y2', W);
+      [8, W - 3].forEach(y => lonGrid.append('text').attr('class', 'g-grid-label')
+        .attr('x', Math.max(2, Math.min(W - 2, x))).attr('y', y)
+        .attr('text-anchor', lon === -180 ? 'start' : lon === 180 ? 'end' : 'middle')
+        .text(Math.abs(lon) === 180 ? '180°' : degree(lon, 'E', 'W')));
+    }
     applyGuides();
 
     svgPins.selectAll('*').remove();
@@ -1114,6 +1132,8 @@
   function applyGuides() {
     svgGuides.select('.grp-eq').classed('guide-off', !state.guides.equator);
     svgGuides.select('.grp-tr').classed('guide-off', !state.guides.tropics);
+    svgGuides.select('.grp-lat').classed('guide-off', !state.guides.latitude);
+    svgGuides.select('.grp-lon').classed('guide-off', !state.guides.longitude);
     svgPins.select('g.pins').classed('guide-off', !state.guides.pins);
   }
 
@@ -2644,11 +2664,9 @@
       const p = curPin();
       if (p && !isReflected(p) && !p.title.trim()) {
         state.pins = state.pins.filter(x => x !== p);
-        showToast('名称のないピンを削除しました');
       }
       if (nt && !nt.n.text.trim()) {
         nt.layer.notes = nt.layer.notes.filter(x => x !== nt.n);
-        showToast('空のメモを削除しました');
       }
       save();
     }
@@ -5326,6 +5344,8 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     { id: 'pins', name: 'ピン' },
     { id: 'equator', name: '赤道' },
     { id: 'tropics', name: '南回帰線と北回帰線' },
+    { id: 'latitude', name: '緯度' },
+    { id: 'longitude', name: '経度' },
     { id: 'rivers', name: '河川' },
     { id: 'climate', name: '気候区分' }
   ];
@@ -6229,8 +6249,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     if (drawBar) updateSizePreview();
 
     const hint = $('mode-hint');
-    if (state.edit) { hint.textContent = hintText(); hint.classList.remove('hidden'); }
-    else hint.classList.add('hidden');
+    hint.classList.add('hidden');
     syncDock();
   }
 
@@ -6426,7 +6445,6 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       state.pins = state.pins.filter(x => x !== p);
       state.selectedPinId = null;
       save(); closeMemo(); renderPins();
-      showToast('ピンを削除しました');
     };
     $('btn-share-pin').onclick = () => {
       const p = curPin();
@@ -6469,7 +6487,6 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       o.layer.notes = o.layer.notes.filter(x => x !== o.n);
       state.selectedNoteId = null;
       save(); closeMemo(); renderNotes();
-      showToast('メモを削除しました');
     };
     $('btn-export').onclick = () => {
       save();

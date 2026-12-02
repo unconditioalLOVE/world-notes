@@ -1379,3 +1379,8 @@ input[readonly], textarea[readonly] {
 @media(max-width:340px) { #edit-badge { top:calc(54px + env(safe-area-inset-top)); left:6px; } #app.edit #work-layer-badge { max-width:calc(100% - 150px); } }
 #loco-chat .lc-head, #loco-chat .lc-form, #loco-status { flex-shrink:0; }
 #loco-chat .lc-log { min-height:0; overflow-y:auto; }
+
+/* v60: subtle, independently switchable coordinate grid. */
+.g-grid { stroke: #697782; stroke-width: 0.65; opacity: 0.28; vector-effect: non-scaling-stroke; fill: none; pointer-events: none; }
+.g-grid-label { font-size: 6px; font-weight: 400; fill: #53616b; opacity: 0.65; pointer-events: none; }
+#mode-hint { display: none !important; }
