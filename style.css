@@ -1344,3 +1344,8 @@ input[readonly], textarea[readonly] {
 #svg-marks .rmark:not(.r1):not(.r2) text { fill: #111; }
 #stats-metric-tabs { flex-wrap: wrap; }
 #stats-metric-tabs .danger { color: #b3261e; }
+
+/* 編集中の描画レイヤー名のみ表示（フォルダ名は表示しない） */
+#active-layer-name { min-width: 0; max-width: min(160px, 24vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#active-layer-name:empty { display: none; }
+@media (max-width: 600px) { #edit-badge { max-width: calc(50% - 78px); } #edit-badge i { flex-shrink: 0; } }
