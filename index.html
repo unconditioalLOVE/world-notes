@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>WORLD NOTES</title>
-  <link rel="stylesheet" href="style.css?v=50" />
+  <link rel="stylesheet" href="style.css?v=51" />
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 </head>
 <body>
@@ -70,7 +70,7 @@
           <span class="opt-label">種類</span>
           <div class="seg" id="seg-penkind">
             <button data-pk="line">線</button>
-            <button data-pk="hachure" title="線に垂直な短い線を並べます（描いた向きの右側）">ケバ線</button>
+            <button data-pk="hachure" title="線に垂直な短い線を両側に並べます">ケバ線</button>
             <button data-pk="arrow" title="描き終えた向きに矢印の先を付けます">矢印</button>
           </div>
         </div>
@@ -381,7 +381,7 @@
         <section class="acc-sec">
           <h4 class="acc-h">LOCO <span class="acc-tag">AIアシスタント</span></h4>
           <label class="acc-switch">
-            <span class="acc-switch-t">LOCOを表示<small>地理の質問に答え、ピンを操作します。下のメニューの上端に、丸いキャラクターが磁石のように粘着します。引き離して浮かせてから押すと会話できます。</small></span>
+            <span class="acc-switch-t">LOCOを表示<small>地理の質問に答え、ピンを操作します。画面の左右端に、丸いキャラクターが磁石のように粘着します。引き離して浮かせてから押すと会話できます。</small></span>
             <input type="checkbox" id="loco-toggle" role="switch" />
             <i aria-hidden="true"></i>
           </label>
@@ -482,11 +482,13 @@
               <option value="工業製品">工業製品</option>
               <option value="その他">その他</option>
             </select>
+            <input id="ai-custom-cat" class="hidden" type="text" maxlength="60" placeholder="カテゴリーを自由入力（任意）" />
           </div>
           <div class="memo-section"><label for="ai-item">品目</label><input id="ai-item" type="text" placeholder="例：天然ゴム、コーヒー豆" /></div>
           <div class="memo-section">
             <label>統計の種類</label>
             <div id="ai-metrics" class="seg st-metricseg" role="radiogroup"></div>
+            <input id="ai-custom-metric" class="hidden" type="text" maxlength="60" placeholder="統計の種類を自由入力" />
           </div>
           <div class="rk-submit">
             <button id="btn-ai-fetch" class="primary-btn" type="button">データを取得</button>
@@ -661,6 +663,6 @@
   <div id="stamp-backdrop" class="hidden"></div>
   <div id="stamp-menu" class="hidden" role="listbox" aria-label="スタンプ一覧"></div>
   <script src="firebase-config.js"></script>
-  <script src="app.js?v=50"></script>
+  <script src="app.js?v=51"></script>
 </body>
 </html>

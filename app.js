@@ -5,7 +5,7 @@
    * 定数
    * ======================================================= */
   const W = 1000;                       // 投影の基準サイズ（画面サイズに依存しない固定投影）
-  const BUILD = '2026-12-02-v50';
+  const BUILD = '2026-12-02-v51';
   const KEY = 'world-notes-v4';
   const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
   const TAP_DIST = 8;
@@ -1390,7 +1390,7 @@
     for (let i = 0; i < n - 1; i++) { const d = Math.hypot(E[0] - m[i][0], E[1] - m[i][1]); if (d > bd) { bd = d; best = m[i]; } }
     return best ? Math.atan2(E[1] - best[1], E[0] - best[0]) : null;
   }
-  // ケバ線：線に垂直な短い線を一定間隔で並べる（描いた向きの右側・長短交互）。幅を基準にするので拡大縮小しても形は変わらない
+  // ケバ線：線に垂直な短い線を一定間隔で並べる（両側対称・長短交互）。幅を基準にするので拡大縮小しても形は変わらない
   function hachureTicks(m, w) {
     const cum = [0];
     for (let i = 1; i < m.length; i++) cum.push(cum[i - 1] + Math.hypot(m[i][0] - m[i - 1][0], m[i][1] - m[i - 1][1]));
@@ -1420,7 +1420,7 @@
       if (!hk || hk.n !== m.length || hk.w !== s.width) { hk = { n: m.length, w: s.width, t: hachureTicks(m, s.width) }; s._hk = hk; }
       c.lineWidth = s.width * 0.8;
       c.beginPath();
-      hk.t.forEach(t => { c.moveTo(t[0], t[1]); c.lineTo(t[0] + t[2] * t[4], t[1] + t[3] * t[4]); });
+      hk.t.forEach(t => { c.moveTo(t[0] - t[2] * t[4], t[1] - t[3] * t[4]); c.lineTo(t[0] + t[2] * t[4], t[1] + t[3] * t[4]); });
       c.stroke();
     } else if (s.kind === 'arrow') {
       const ang = typeof s.ang === 'number' ? s.ang : arrowAngle(m, state.transform.k);    // 保存済みは描き終えた時に確定した向き
@@ -3807,6 +3807,16 @@
   };
   const statPalette = field => STAT_PALETTES[field] || STAT_PALETTES.other;
   const METRIC_JA = Object.fromEntries(STAT_METRICS.map(m => [m.id, m.name]));
+  const customMetric = label => 'custom:' + encodeURIComponent(label.trim());
+  const isCustomMetric = id => typeof id === 'string' && /^custom:(?:[A-Za-z0-9_.!~*'()%-])+$/.test(id) && id.length <= 1200;
+  function metricLabel(id) {
+    if (isCustomMetric(id)) { try { return decodeURIComponent(id.slice(7)); } catch (_) {} }
+    return METRIC_JA[id] || id || '';
+  }
+  function metricsFor(id, stats = state.stats) {
+    const data = stats.data?.[id] || {};
+    return [...STAT_METRICS, ...Object.keys(data).filter(isCustomMetric).map(id => ({ id, name: metricLabel(id), extra: true }))];
+  }
   const FIELD_JA = Object.fromEntries(STAT_FIELDS.map(f => [f.id, f.name]));
 
   const st = {
@@ -3967,9 +3977,10 @@
     Object.keys(s.items || {}).forEach(id => {
       const it = s.items[id];
       if (!/^[\w-]{1,40}$/.test(id) || !it || !str(it.name).trim()) return;
-      out.items[id] = { id, name: str(it.name), field: STAT_FIELDS.some(f => f.id === it.field) ? it.field : 'other' };
+      out.items[id] = { id, name: str(it.name), field: STAT_FIELDS.some(f => f.id === it.field) ? it.field : 'other', ...(it.categoryLabel ? { categoryLabel: str(it.categoryLabel).slice(0, 60) } : {}) };
       out.data[id] = {};
-      STAT_METRICS.forEach(m => {
+      metricsFor(id, s).forEach(m => {
+        if (isCustomMetric(m.id) && out.items[id].field !== 'other') return;
         const b = s.data && s.data[id] && s.data[id][m.id];
         if (!b) return;
         out.data[id][m.id] = {
@@ -4040,11 +4051,11 @@
       .sort((a, b) => a.name.localeCompare(b.name, 'ja'));
     if (!items.length) { list.append(h('p', { class: 'rk-empty' }, 'この分野の統計項目はまだありません。')); return; }
     items.forEach(it => {
-      const metrics = STAT_METRICS.filter(m => statBlock(it.id, m.id));
+      const metrics = metricsFor(it.id).filter(m => statBlock(it.id, m.id));
       const chips = metrics.length ? metrics.map(m => h('span', {}, m.name)) : [h('span', { class: 'none' }, 'データ未登録')];
       const card = h('article', { class: 'rk-card st-item', 'data-id': it.id },
         h('button', { class: 'st-open', type: 'button', onclick: () => openStatDetail(it.id) },
-          h('strong', {}, it.name), h('span', { class: 'st-chips' }, ...chips)));
+          h('strong', {}, it.name), it.categoryLabel ? h('small', {}, it.categoryLabel) : null, h('span', { class: 'st-chips' }, ...chips)));
       if (state.edit) card.append(h('div', { class: 'rk-actions' },
         statButton('編集', () => openStatForm({ type: 'item', id: it.id })),
         statButton('削除', () => deleteStatItem(it.id), ' danger')));
@@ -4054,14 +4065,14 @@
 
   function openStatDetail(id) {
     st.itemId = id; st.view = 'detail'; st.form = null;
-    const first = STAT_METRICS.find(m => statBlock(id, m.id));          // データのある指標から開く（編集中も）
-    if (first) st.metric = first.id;
+    const first = metricsFor(id).find(m => statBlock(id, m.id));          // データのある指標から開く（編集中も）
+    st.metric = first ? first.id : (state.stats.items[id].field === 'other' ? '' : 'production');
     renderStats();
     $('stats-body').scrollTop = 0;
   }
   // 詳細に出す指標：閲覧はデータがあるものだけ、編集は基本の3つも出して追加できるようにする
   function statTabs(id) {
-    return STAT_METRICS.filter(m => statBlock(id, m.id) || (state.edit && !m.extra));
+    return metricsFor(id).filter(m => statBlock(id, m.id) || (state.stats.items[id].field !== 'other' && state.edit && !m.extra));
   }
   function renderStatDetail() {
     const id = st.itemId, tabs = $('stats-metric-tabs');
@@ -4070,7 +4081,18 @@
     $('stats-detail-title').textContent = state.stats.items[id].name;
     tabs.innerHTML = '';
     shown.forEach(m => tabs.append(h('button', { type: 'button', 'data-metric': m.id, class: m.id === st.metric ? 'active' : '' }, m.name)));
-    $('stats-metric-bar').classList.toggle('hidden', !shown.length);
+    const other = state.stats.items[id].field === 'other';
+    if (other && state.edit) tabs.append(statButton('＋ 指標を追加', () => {
+      const label = prompt('統計の種類を入力してください（例：人口、面積）');
+      if (!label || !label.trim() || label.trim().length > 60) return;
+      const mid = customMetric(label);
+      const data = state.stats.data[id] || (state.stats.data[id] = {});
+      if (!data[mid]) data[mid] = { unit: '', year: '', source: '', ranks: [] };
+      st.metric = mid; save(); renderStatDetail();
+    }));
+    if (!shown.length && other) st.metric = '';
+    $('btn-add-stat-rank').disabled = !st.metric;
+    $('stats-metric-bar').classList.toggle('hidden', !shown.length && !(other && state.edit));
     renderStatRanks();
   }
 
@@ -4117,13 +4139,13 @@
 
   /* ---------- 統計の追加・編集（国メモのランキングと同じ入力欄） ---------- */
   function openStatForm(o) {
-    if (!state.edit) return;
+    if (!state.edit || (o.type === 'rank' && !st.metric)) return;
     const back = st.view === 'detail' ? 'detail' : 'list';
     if (o.type === 'item') {
       const it = o.id ? state.stats.items[o.id] : null;
       const b = back === 'detail' && it ? statBlock(o.id, st.metric) : null;
-      st.form = { type: 'item', id: o.id || null, back, meta: back === 'detail' && !!it,
-        d: { name: it ? it.name : '', unit: b ? b.unit : '', year: b ? b.year : '', source: b ? b.source : '' } };
+      st.form = { type: 'item', id: o.id || null, back, meta: back === 'detail' && !!it && !!st.metric,
+        d: { name: it ? it.name : '', categoryLabel: it?.categoryLabel || '', unit: b ? b.unit : '', year: b ? b.year : '', source: b ? b.source : '' } };
     } else {
       const b = statBlock(st.itemId, st.metric) || { unit: '', year: '', source: '', ranks: [] };
       const r = o.key ? b.ranks.find(x => x.countryKey === o.key) : null;
@@ -4154,7 +4176,8 @@
     root.append(h('div', { class: 'cv-edhead' }, h('strong', {}, title), statButton('キャンセル', closeStatForm)));
     if (f.type === 'item') {
       root.append(field('項目名', input('name', '例：米', 60)));
-      if (f.meta) root.append(h('p', { class: 'st-meta' }, `下の欄は「${METRIC_JA[st.metric]}」の全ての国に共通です。`), ...common());
+      if ((f.id ? state.stats.items[f.id].field : st.field) === 'other') root.append(field('カテゴリー（自由入力）', input('categoryLabel', '例：人口・経済', 60)));
+      if (f.meta) root.append(h('p', { class: 'st-meta' }, `下の欄は「${metricLabel(st.metric)}」の全ての国に共通です。`), ...common());
     } else {
       const feats = [...byKey.values()].map(x => [x._key, x._name]).sort((a, b) => a[1].localeCompare(b[1], 'ja'));
       if (d.country && !byKey.has(d.country)) feats.unshift([d.country, countryNameByKey(d.country)]);
@@ -4166,7 +4189,7 @@
         h('div', { class: 'rk-pair' },
           field('順位', h('div', { class: 'rk-withunit' }, input('rank', '例：1', 4, { inputmode: 'numeric' }), h('span', {}, '位'))),
           field('数値', input('value', '例：214', 60))),
-        h('p', { class: 'st-meta' }, `下の欄は「${METRIC_JA[st.metric]}」の全ての国に共通です。`),
+        h('p', { class: 'st-meta' }, `下の欄は「${metricLabel(st.metric)}」の全ての国に共通です。`),
         ...common());
     }
     root.append(h('div', { class: 'rk-submit' },
@@ -4185,6 +4208,7 @@
         state.stats.items[id] = { id, name: t(d.name), field: st.field };
         state.stats.data[id] = {};
       } else state.stats.items[id].name = t(d.name);
+      if (state.stats.items[id].field === 'other') state.stats.items[id].categoryLabel = t(d.categoryLabel);
       if (f.meta) {
         const data = state.stats.data[id] || (state.stats.data[id] = {});
         if (data[st.metric] || t(d.unit) || t(d.year) || t(d.source)) {
@@ -4240,7 +4264,7 @@
     const it = state.stats.items[statId];
     const block = state.stats.data[statId] && state.stats.data[statId][metric];
     if (!it || !block) return;
-    const label = METRIC_JA[metric] || metric;
+    const label = metricLabel(metric);
     const type = RK_TYPES.includes(label) ? label : 'その他';
     const name = type === 'その他' ? it.name + label : it.name;
     const catMap = { crop: '農業・林業・水産業', livestock: '農業・林業・水産業', mineral: 'エネルギー・鉱産資源', industry: '工業・製造業', other: '貿易・経済' };
@@ -4271,7 +4295,7 @@
   }
   function syncStatsToCountryRankings(addOnly) {
     Object.keys(state.stats.data || {}).forEach(sid => {
-      STAT_METRICS.forEach(m => {
+      metricsFor(sid).forEach(m => {
         if (state.stats.data[sid][m.id]) syncOneStatToCountry(sid, m.id, addOnly);
       });
     });
@@ -4326,7 +4350,7 @@
     '畜産物': { field: 'livestock', metrics: ['heads', 'production', 'export', 'import', 'consumption'] },
     '鉱物資源': { field: 'mineral', metrics: ['production', 'export', 'import', 'consumption', 'reserves'] },
     '工業製品': { field: 'industry', metrics: ['production', 'export', 'import', 'consumption'] },
-    'その他': { field: 'other', metrics: ['production', 'export', 'import', 'consumption', 'reserves', 'heads'] }
+    'その他': { field: 'other', metrics: [] }
   };
   const GEM_KEY = 'wn-gemini-key', GEM_MODEL = 'wn-gemini-model', GEM_LIST = 'wn-gemini-models', GEM_SEARCH = 'wn-gemini-search';
   // 無料枠で使えるモデルだけを扱う（Google検索による裏取りは有料枠のみなので、既定はオフ）
@@ -4465,6 +4489,10 @@
     const allowed = (AI_CATS[cat] || AI_CATS['その他']).metrics;
     if (!allowed.includes(aiMetric)) aiMetric = allowed[0];
     const bar = $('ai-metrics');
+    const other = cat === 'その他';
+    $('ai-custom-metric').classList.toggle('hidden', !other);
+    $('ai-custom-cat').classList.toggle('hidden', !other);
+    bar.classList.toggle('hidden', other);
     bar.innerHTML = '';
     allowed.forEach(id => bar.append(h('button', {
       type: 'button', role: 'radio', 'data-metric': id,
@@ -4498,7 +4526,11 @@
     const item = ($('ai-item')?.value || '').trim();
     if (!item) { showToast('品目を入力してください'); return; }
     const cat = $('ai-cat')?.value || 'その他';
-    const metric = aiMetric;
+    const other = cat === 'その他';
+    const label = $('ai-custom-metric').value.trim();
+    if (other && !label) { showToast('統計の種類を入力してください'); return; }
+    const metric = other ? customMetric(label) : aiMetric;
+    const categoryLabel = other ? $('ai-custom-cat').value.trim() || cat : cat;
     const status = $('ai-status');
     const btn = $('btn-ai-fetch');
     if (!geminiConfigured()) {
@@ -4511,11 +4543,12 @@
     $('ai-preview')?.classList.add('hidden');
     aiPreviewPayload = null;
     try {
-      const { data, grounded } = await callGeminiForStats({ cat, item, metric });
+      const { data, grounded } = await callGeminiForStats({ cat: categoryLabel, item, metric });
       if (!data || data.ranks.length < 3) {
         status.textContent = '確認できるデータが足りませんでした（' + (data ? data.ranks.length : 0) + '件）。品目名を変えて再試行してください。';
         return;
       }
+      if (other) { data.cat = 'その他'; data.categoryLabel = categoryLabel; }
       aiPreviewPayload = data;
       renderAiPreview(data);
       status.textContent = (grounded ? 'Google検索で確認した結果です。' : 'Google検索なし（無料枠）で取得しました。モデルの知識に基づくので、数値は出典で確かめてください。')
@@ -4539,7 +4572,7 @@
 
 カテゴリ: ${cat}
 品目: ${item}
-統計の種類: ${METRIC_JA[metric]}
+統計の種類: ${metricLabel(metric)}
 対象年: ${grounded ? '公表されている最新の年' : 'あなたが確認できる最新の年'}。現在は${y}年なので、${y - 4}年より古いデータは使わないでください（該当が無ければ ranks を空配列に）。全ての国で年と出典をそろえてください。
 取得する順位: 1位から${AI_RANK_FETCH}位まで（値の大きい順）。
 
@@ -4663,7 +4696,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       return li;
     });
     root.append(h('article', { class: 'rk-card' },
-      h('strong', { class: 'st-aititle' }, `${d.itemName}　${METRIC_JA[d.metric]}`),
+      h('strong', { class: 'st-aititle' }, `${d.itemName}　${metricLabel(d.metric)}`),
       h('div', { class: 'st-sub' }, [d.unit, d.year && d.year + '年', d.source].filter(Boolean).join(' ／ ')),
       d.sourceUrl ? h('a', { class: 'st-sub', href: d.sourceUrl, target: '_blank', rel: 'noopener' }, '出典URL') : null,
       h('div', { class: 'st-sub' }, d.ranks.length > AI_RANK_STATS
@@ -4678,16 +4711,18 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     const name = (p.itemName || '').trim();
     if (!name) { showToast('品目名がありません'); return; }
     const mid = p.metric;
-    const dup = Object.values(state.stats.items || {}).find(x => x.name === name);
+    const targetField = Object.hasOwn(AI_CATS, p.cat) ? AI_CATS[p.cat].field : 'other';
+    const dup = Object.values(state.stats.items || {}).find(x => x.name === name && x.field === targetField);
     if (dup) {
       const had = state.stats.data[dup.id] && state.stats.data[dup.id][mid];
-      const msg = had ? `「${name}」の${METRIC_JA[mid]}は登録済みです。AIの結果で置き換えますか？`
-                      : `「${name}」は既にあります。既存の項目に${METRIC_JA[mid]}を追加しますか？`;
+      const msg = had ? `「${name}」の${metricLabel(mid)}は登録済みです。AIの結果で置き換えますか？`
+                      : `「${name}」は既にあります。既存の項目に${metricLabel(mid)}を追加しますか？`;
       if (!confirm(msg)) return;
     }
-    const field = dup ? dup.field : ((AI_CATS[p.cat] || AI_CATS['その他']).field);
+    const field = targetField;
     const id = dup ? dup.id : ('S_' + uid());
     if (!dup) state.stats.items[id] = { id, name, field };
+    if (field === 'other' && p.categoryLabel) state.stats.items[id].categoryLabel = p.categoryLabel;
     if (!state.stats.data[id]) state.stats.data[id] = {};
 
     const all = p.ranks.map((r, i) => ({ countryKey: r.countryKey, value: r.value, rank: i + 1 }));
@@ -4710,7 +4745,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     const out = [];
     Object.keys(state.stats.items || {}).forEach(sid => {
       const it = state.stats.items[sid];
-      STAT_METRICS.forEach(m => {
+      metricsFor(sid).forEach(m => {
         const block = state.stats.data[sid] && state.stats.data[sid][m.id];
         if (!block || !block.ranks || block.ranks.length < 3) return; // 最低3か国
         const key = sid + '|' + m.id;
@@ -4845,7 +4880,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       const panel = $('quiz-panel');
       if (panel) panel.classList.add('hidden');
       const lab = $('quiz-map-label');   // 何の統計か（輸出量・埋蔵量など）を画面上部に出す
-      if (lab) lab.innerHTML = `<small>${esc(FIELD_JA[q.item.field] || '')}</small><strong>${esc(METRIC_JA[q.metric] || '')}</strong>`;
+      if (lab) lab.innerHTML = `<small>${esc(FIELD_JA[q.item.field] || '')}</small><strong>${esc(metricLabel(q.metric))}</strong>`;
       const fl = $('quiz-float');
       if (fl) {
         fl.classList.remove('hidden');
@@ -4872,7 +4907,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     const fieldEl = $('quiz-field');
     const metricEl = $('quiz-metric');
     if (fieldEl) fieldEl.textContent = FIELD_JA[q.item.field] || q.item.field || '';
-    if (metricEl) metricEl.textContent = METRIC_JA[q.metric] || q.metric || '';
+    if (metricEl) metricEl.textContent = metricLabel(q.metric);
     const nameEl = $('quiz-item-name');
     if (nameEl) nameEl.textContent = '？？？';
     $('quiz-result')?.classList.add('hidden');
@@ -5068,7 +5103,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     const q = st.qPool[st.qIdx];
     if (!q) return;
     st.qRevealed = true;
-    const ans = `正解: ${q.item.name}の${METRIC_JA[q.metric] || q.metric}`;
+    const ans = `正解: ${q.item.name}の${metricLabel(q.metric)}`;
     if (st.qMode === 'map') {
       const fa = $('quiz-float-answer');
       if (fa) { fa.textContent = ans; fa.classList.remove('hidden'); }
@@ -6992,10 +7027,10 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     if (was) { loco.placeChat?.(); loco.setExpr?.('happy', 1200); }
   }
 
-  /* ---------- LOCO：下部メニュー（編集・ピン・国メモ…）の上端に粘着するキャラクター ---------- */
+  /* ---------- LOCO：画面の左右端に粘着するキャラクター ---------- */
   // 動きは従来のLOCOと同じ：磁石のように粘着（85px以内）→ 小さくなる。120px以上引くと粘りながら離れる。
   // 粘着中はタップしても反応しない。離して浮かせた状態でタップすると会話が開く。
-  // 粘着先は画面の端ではなく、いちばん上に出ている下のバー／下から出るパネルの上端
+  // 粘着先は画面の左右端
   function locoStart() {
     if (loco.started) return;
     const cv = $('loco-canvas'), hit = $('loco-hit'), chat = $('loco-chat');
@@ -7004,27 +7039,15 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     const g = cv.getContext('2d');
     let W = innerWidth, H = innerHeight, dpr = 1;
     const SNAP = 85, DETACH = 120, R = 25, INK = '#23252f', STAR = '#5f6380';
-    let x = 60, y = H * 0.55, r = 13, vx = 0, vy = 0, vr = 0, tx = x, ty = y, perch = 1, mem = 0, vm = 0, edgeX = x;
-    let by = H, bl = 0, br = W, bar = { top: H, l: 0, r: W };
+    let x = 60, y = H * 0.55, r = 13, vx = 0, vy = 0, vr = 0, tx = x, ty = y, perch = 1, mem = 0, vm = 0;
     let down = false, px = 0, py = 0, ox = 0, oy = 0, last = 0, travel = 0, t0 = 0, stuckAtDown = false, justSnapped = false, dragT = 0;
     let raf = 0, idle = 0, err = 1;
     let expr = 'normal', exprT = 0, lastAct = performance.now(), blinkT = -1e9, drawnExpr = '', hitSig = '';
     const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
 
-    // 粘着先：いちばん上に出ている「下のバー／下から出るパネル」の上端
-    function probeBar() {
-      let best = null;
-      document.querySelectorAll('#toolbar, #bar-edit, #bar-draw, #quiz-float, #pq-float, .panel').forEach(el => {
-        const cs = getComputedStyle(el);
-        if (cs.display === 'none' || cs.visibility === 'hidden') return;
-        const rc = el.getBoundingClientRect();
-        if (rc.width < 60 || rc.height < 20 || rc.bottom < H * .4 || rc.top >= H) return;
-        if (el.classList.contains('panel') && rc.width < W - 4) return;      // PCの右側パネルには粘着しない
-        if (!best || rc.top < best.top) best = { top: rc.top, l: rc.left, r: rc.right };
-      });
-      return best || { top: H, l: 0, r: W };
-    }
-    const spanLo = () => bl + 22, spanHi = () => br - 22;
+    let side = -1, edgeY = y;
+    const edge = () => side < 0 ? 0 : W;
+    const distance = () => side < 0 ? tx : W - tx;
 
     function fit() {
       W = window.innerWidth; H = window.innerHeight; dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -7032,26 +7055,19 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
     function restore() {
-      bar = probeBar(); by = bar.top; bl = bar.l; br = bar.r;
       let p = null;
-      try { p = JSON.parse(lsGet(LOCO_POS, 'null')); } catch { p = null; }
-      if (p && p.v === 2 && !p.perch && Number.isFinite(p.x) && Number.isFinite(p.y)) {
-        perch = 0; r = R; mem = 0;
-        x = tx = clampN(p.x * W, 18, W - 18); y = ty = clampN(p.y * H, 30, H - 30);
-      } else {
-        perch = 1; r = 13; mem = 1;
-        const fx = p && p.v === 2 && Number.isFinite(p.x) ? p.x * W : bl + (br - bl) * .22;
-        x = tx = spanHi() > spanLo() ? clampN(fx, spanLo(), spanHi()) : (bl + br) / 2;
-        y = ty = by - r * .45; edgeX = x;
-      }
-      vx = vy = vr = vm = 0;
+      try { p = JSON.parse(lsGet(LOCO_POS, 'null')); } catch {}
+      side = p?.v === 3 && (p.side === -1 || p.side === 1) ? p.side : (p?.x > .5 ? 1 : -1);
+      perch = p && !p.perch ? 0 : 1;
+      r = perch ? 13 : R; mem = perch ? 1 : 0;
+      x = tx = perch ? edge() - side * r * .45 : clampN((p?.x ?? .5) * W, 18, W - 18);
+      y = ty = clampN((p?.v === 3 || !perch ? p?.y ?? .55 : .55) * H, 30, H - 30);
+      edgeY = y; vx = vy = vr = vm = 0;
     }
-    function savePos() { try { localStorage.setItem(LOCO_POS, JSON.stringify({ v: 2, perch, x: clampN(x, 0, W) / W, y: clampN(perch ? by : ty, 0, H) / H })); } catch (_) { /* noop */ } }
-
+    function savePos() { try { localStorage.setItem(LOCO_POS, JSON.stringify({ v: 3, perch, side, x: clampN(tx, 0, W) / W, y: clampN(ty, 0, H) / H })); } catch (_) {} }
     function checkSnap() {
-      const inX = tx > bar.l - 30 && tx < bar.r + 30, dist = bar.top - ty;
-      if (perch) { if (dist > DETACH || !inX) perch = 0; }
-      else if (dist <= SNAP && inX) { perch = 1; justSnapped = true; }
+      if (perch && distance() > DETACH) perch = 0;
+      if (!perch && Math.min(tx, W - tx) <= SNAP) { side = tx <= W / 2 ? -1 : 1; perch = 1; justSnapped = true; edgeY = y; }
     }
     function exprNow() {
       const now = performance.now();
@@ -7065,32 +7081,21 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     }
 
     function update(dt) {
-      bar = probeBar();
-      by += (bar.top - by) * Math.min(1, dt * 16); bl = bar.l; br = bar.r;
       if (down) checkSnap();
-      const dist = by - ty;
-      const stretch = perch && down ? clampN((dist - SNAP) / (DETACH - SNAP), 0, 1) : 0;
+      const stretch = perch && down ? clampN((distance() - SNAP) / (DETACH - SNAP), 0, 1) : 0;
       const goalR = perch ? 13 + 3 * stretch * stretch : R;
-      let goalX, goalY;
-      if (perch) {
-        goalX = spanHi() > spanLo() ? clampN(tx, spanLo(), spanHi()) : (bl + br) / 2;
-        goalY = by - goalR * .45 - 15 * stretch * stretch;
-      } else { goalX = clampN(tx, 18, W - 18); goalY = clampN(ty, 30, H - 30); }
-      if (justSnapped) { vy = 0; justSnapped = false; }
-      if (perch) {                                    // 粘着：バーに垂直な向き（縦）は強く引き寄せ、バーに沿う向き（横）は従来の追従
-        vy += (1600 * (goalY - y) - 2 * Math.sqrt(1600) * .85 * vy) * dt;
-        vx += (440 * (goalX - x) - 38 * vx) * dt;
-      } else {
-        vx += (430 * (goalX - x) - 2 * Math.sqrt(430) * .85 * vx) * dt;
-        vy += (440 * (goalY - y) - 38 * vy) * dt;
-      }
+      const goalX = perch ? edge() - side * (goalR * .45 + 15 * stretch * stretch) : clampN(tx, 18, W - 18);
+      const goalY = clampN(ty, 30, H - 30);
+      if (justSnapped) { vx = 0; justSnapped = false; }
+      vx += ((perch ? 1600 : 430) * (goalX - x) - 2 * Math.sqrt(perch ? 1600 : 430) * .85 * vx) * dt;
+      vy += (440 * (goalY - y) - 38 * vy) * dt;
       vr += (950 * (goalR - r) - 54 * vr) * dt;
       x += vx * dt; y += vy * dt; r += vr * dt;
       const want = perch ? 1 + .16 * stretch : 0;
       vm += (480 * (want - mem) - 37 * vm) * dt;
       mem = clampN(mem + vm * dt, 0, 1.16);
-      if (perch) edgeX += (x - edgeX) * Math.min(1, dt * 35);
-      err = Math.abs(goalX - x) + Math.abs(goalY - y) + Math.abs(goalR - r) + Math.abs(want - mem) * 10 + (perch ? Math.abs(x - edgeX) : 0) + Math.abs(bar.top - by)
+      if (perch) edgeY += (y - edgeY) * Math.min(1, dt * 35);
+      err = Math.abs(goalX - x) + Math.abs(goalY - y) + Math.abs(goalR - r) + Math.abs(want - mem) * 10 + (perch ? Math.abs(y - edgeY) : 0)
         + Math.abs(vx) + Math.abs(vy) + Math.abs(vr) + Math.abs(vm) * 10;
     }
 
@@ -7105,9 +7110,11 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     function draw() {
       g.clearRect(0, 0, W, H);
       const now = performance.now(), e = exprNow(); drawnExpr = e;
-      // 粘着の盛り上がり（従来の磁石と同じ。バーの上端に出る）
+      // 粘着の盛り上がり（従来の磁石と同じ。画面の左右端に出る）
       if (mem > .012) {
-        const yy = by, length = 43 + 42 * mem, amp = 4 + 17 * mem, ex0 = edgeX;
+        g.save();
+        g.translate(edge(), edgeY); g.rotate(side < 0 ? Math.PI / 2 : -Math.PI / 2);
+        const yy = 0, length = 43 + 42 * mem, amp = 4 + 17 * mem, ex0 = 0;
         g.beginPath();
         g.moveTo(ex0 - length, yy);
         g.bezierCurveTo(ex0 - length * .38, yy, ex0 - length * .25, yy - amp, ex0, yy - amp);
@@ -7115,11 +7122,11 @@ JSONのみで回答してください（説明文・コードブロックは禁�
         g.closePath();
         const m = g.createLinearGradient(0, yy, 0, yy - amp);
         m.addColorStop(0, 'rgba(43,42,44,.95)'); m.addColorStop(1, 'rgba(31,30,32,.9)');
-        g.fillStyle = m; g.globalAlpha = Math.min(1, mem * 1.5); g.fill(); g.globalAlpha = 1;
+        g.fillStyle = m; g.globalAlpha = Math.min(1, mem * 1.5); g.fill(); g.globalAlpha = 1; g.restore();
       }
       g.save();
       const sc = Math.max(.12, r / R);
-      if (perch) { g.beginPath(); g.rect(0, 0, W, by + 1); g.clip(); }
+      if (perch) { g.beginPath(); g.rect(0, 0, W, H); g.clip(); }
       else {                                                                  // 浮いている時は影
         g.beginPath(); g.ellipse(x, y + r * 1.34, r * .95, r * .15, 0, 0, Math.PI * 2);
         g.fillStyle = 'rgba(110,116,142,.28)'; g.fill();
@@ -7178,11 +7185,12 @@ JSONのみで回答してください（説明文・コードブロックは禁�
         });
       }
       g.restore();
-      // タップできる範囲（粘着中はバーのボタンにかぶらないよう、バーより上だけ）
-      const top = y - 32, hh = perch ? Math.max(20, by - top) : 64;
-      const sig = hh + '|' + (perch ? 1 : 0);
-      if (sig !== hitSig) { hitSig = sig; hit.style.width = '64px'; hit.style.height = hh + 'px'; hit.style.borderRadius = perch ? '32px 32px 0 0' : '50%'; }
-      hit.style.transform = `translate(${(x - 32).toFixed(1)}px,${top.toFixed(1)}px)`;
+      // タップできる範囲（粘着中は画面内だけ）
+      const left = perch ? Math.max(0, x - 32) : x - 32;
+      const ww = perch ? Math.max(20, Math.min(W, x + 32) - left) : 64;
+      const sig = ww + '|' + perch + '|' + side;
+      if (sig !== hitSig) { hitSig = sig; hit.style.width = ww + 'px'; hit.style.height = '64px'; hit.style.borderRadius = perch ? (side < 0 ? '0 32px 32px 0' : '32px 0 0 32px') : '50%'; }
+      hit.style.transform = `translate(${left.toFixed(1)}px,${(y - 32).toFixed(1)}px)`;
     }
     function placeChat() { chat.classList.toggle('at-right', x > W / 2); }
     function frame(t) {
@@ -7206,14 +7214,14 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     hit.addEventListener('pointerdown', e => {
       e.preventDefault(); e.stopPropagation();
       down = true; stuckAtDown = !!perch; t0 = dragT = lastAct = performance.now();
-      px = e.clientX; py = e.clientY; ox = x - px; oy = perch ? 0 : y - py; tx = px + ox; ty = py + oy; travel = 0;
+      px = e.clientX; py = e.clientY; ox = perch ? 0 : x - px; oy = y - py; tx = px + ox; ty = py + oy; travel = 0;
       try { hit.setPointerCapture(e.pointerId); } catch (_) { /* noop */ }
       loco.wake();
     });
     hit.addEventListener('pointermove', e => {
       if (!down) return;
       travel += Math.hypot(e.clientX - px, e.clientY - py); px = e.clientX; py = e.clientY;
-      tx = clampN(px + ox, -12, W + 12); ty = clampN(py + oy, 32, H + 12);
+      tx = clampN(px + ox, -12, W + 12); ty = clampN(py + oy, 30, H - 30);
       loco.wake();
     });
     function end(e) {
@@ -7231,8 +7239,8 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     window.addEventListener('resize', () => {
       const fx = x / (W || 1), fy = y / (H || 1);
       fit();
-      x = tx = clampN(fx * W, 18, W - 18);
-      if (!perch) y = ty = clampN(fy * H, 30, H - 30);
+      x = tx = perch ? edge() - side * r * .45 : clampN(fx * W, 18, W - 18);
+      y = ty = edgeY = clampN(fy * H, 30, H - 30);
       placeChat(); loco.wake();
     });
     // まばたき／ねむくなる／バーの位置が変わった時の追従（止まっている間も気づけるよう軽く見張る）
@@ -7240,8 +7248,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     blinkLoop();
     setInterval(() => {
       if (!loco.on || document.hidden) return;
-      const b = probeBar();
-      if (Math.abs(b.top - by) > .5 || Math.abs(b.l - bl) > 1 || Math.abs(b.r - br) > 1 || exprNow() !== drawnExpr) loco.wake();
+      if (exprNow() !== drawnExpr) loco.wake();
     }, 300);
 
     fit(); restore();
