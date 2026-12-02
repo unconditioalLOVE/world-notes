@@ -7084,7 +7084,9 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     let W = innerWidth, H = innerHeight, dpr = 1;
     const SNAP = 85, DETACH = 120, R = 25, INK = '#23252f', STAR = '#5f6380';
     let x = 60, y = H * 0.55, r = 13, vx = 0, vy = 0, vr = 0, tx = x, ty = y, perch = 1, mem = 0, vm = 0, edgeX = x;
-    let by = H, bl = 0, br = W, bar = { top: H, l: 0, r: W };
+    let by = H, bl = 0, br = W, bar = { top: H, l: 0, r: W, el: null };
+    let liquidQuietUntil = 0;
+    const GAP = 3, FREE_X = 53, FREE_Y = 49;
     let down = false, px = 0, py = 0, ox = 0, oy = 0, last = 0, travel = 0, t0 = 0, stuckAtDown = false, justSnapped = false, dragT = 0;
     let raf = 0, idle = 0, err = 1;
     let expr = 'normal', exprT = 0, lastAct = performance.now(), blinkT = -1e9, drawnExpr = '', hitSig = '';
@@ -7099,11 +7101,24 @@ JSONのみで回答してください（説明文・コードブロックは禁�
         const rc = el.getBoundingClientRect();
         if (rc.width < 60 || rc.height < 20 || rc.bottom < H * .4 || rc.top >= H) return;
         if (el.classList.contains('panel') && rc.width < W - 4) return;      // PCの右側パネルには粘着しない
-        if (!best || rc.top < best.top) best = { top: rc.top, l: rc.left, r: rc.right };
+        if (!best || rc.top < best.top) best = { top: rc.top, l: Math.max(0, rc.left), r: Math.min(W, rc.right), el };
       });
-      return best || { top: H, l: 0, r: W };
+      return best || { top: H, l: 0, r: W, el: null };
     }
-    const spanLo = () => bl + 22, spanHi = () => br - 22;
+    const spanLo = () => bl + 26, spanHi = () => br - 26;
+    const dockX = v => spanHi() > spanLo() ? clampN(v, spanLo(), spanHi()) : (bl + br) / 2;
+    const freeX = v => clampN(v, Math.min(FREE_X, W / 2), Math.max(W - FREE_X, W / 2));
+    const freeY = v => clampN(v, Math.min(FREE_Y, H / 2), Math.max(H - FREE_Y, H / 2));
+    const dockY = (radius, stretch = 0) => by - GAP - radius * 1.27 - 15 * stretch * stretch;
+    function syncBar() {
+      const next = probeBar();
+      if (next.el !== bar.el || Math.abs(next.top - bar.top) > .25 || Math.abs(next.l - bar.l) > .25 || Math.abs(next.r - bar.r) > .25) {
+        // バー切替中は液体だけを隠す。旧バーから新バーへ液体を引きずらない。
+        liquidQuietUntil = performance.now() + 180;
+        bar = next; by = next.top; bl = next.l; br = next.r;
+        if (perch && !down) { x = dockX(x); edgeX = x; vx = 0; }
+      }
+    }
 
     function fit() {
       W = window.innerWidth; H = window.innerHeight; dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -7116,12 +7131,12 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       try { p = JSON.parse(lsGet(LOCO_POS, 'null')); } catch { p = null; }
       if (p && p.v === 2 && !p.perch && Number.isFinite(p.x) && Number.isFinite(p.y)) {
         perch = 0; r = R; mem = 0;
-        x = tx = clampN(p.x * W, 18, W - 18); y = ty = clampN(p.y * H, 30, H - 30);
+        x = tx = freeX(p.x * W); y = ty = freeY(p.y * H);
       } else {
         perch = 1; r = 13; mem = 1;
         const fx = p && p.v === 2 && Number.isFinite(p.x) ? p.x * W : bl + (br - bl) * .22;
         x = tx = spanHi() > spanLo() ? clampN(fx, spanLo(), spanHi()) : (bl + br) / 2;
-        y = ty = by - r * .45; edgeX = x;
+        y = ty = dockY(r); edgeX = x;
       }
       vx = vy = vr = vm = 0;
     }
@@ -7144,8 +7159,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     }
 
     function update(dt) {
-      bar = probeBar();
-      by += (bar.top - by) * Math.min(1, dt * 16); bl = bar.l; br = bar.r;
+      syncBar();
       if (down) checkSnap();
       const dist = by - ty;
       const stretch = perch && down ? clampN((dist - SNAP) / (DETACH - SNAP), 0, 1) : 0;
@@ -7153,8 +7167,8 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       let goalX, goalY;
       if (perch) {
         goalX = spanHi() > spanLo() ? clampN(tx, spanLo(), spanHi()) : (bl + br) / 2;
-        goalY = by - goalR * .45 - 15 * stretch * stretch;
-      } else { goalX = clampN(tx, 18, W - 18); goalY = clampN(ty, 30, H - 30); }
+        goalY = dockY(goalR, stretch);
+      } else { goalX = freeX(tx); goalY = freeY(ty); }
       if (justSnapped) { vy = 0; justSnapped = false; }
       if (perch) {                                    // 粘着：バーに垂直な向き（縦）は強く引き寄せ、バーに沿う向き（横）は従来の追従
         vy += (1600 * (goalY - y) - 2 * Math.sqrt(1600) * .85 * vy) * dt;
@@ -7165,6 +7179,15 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       }
       vr += (950 * (goalR - r) - 54 * vr) * dt;
       x += vx * dt; y += vy * dt; r += vr * dt;
+      // ばねのオーバーシュートも含めて描画範囲を制限する。
+      if (perch) {
+        const cx = dockX(x); if (cx !== x) { x = cx; vx = 0; }
+        const ceiling = dockY(r); if (y > ceiling) { y = ceiling; vy = 0; }
+      } else {
+        const cx = freeX(x), cy = freeY(y);
+        if (cx !== x) { x = cx; vx = 0; }
+        if (cy !== y) { y = cy; vy = 0; }
+      }
       const want = perch ? 1 + .16 * stretch : 0;
       vm += (480 * (want - mem) - 37 * vm) * dt;
       mem = clampN(mem + vm * dt, 0, 1.16);
@@ -7185,20 +7208,25 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       g.clearRect(0, 0, W, H);
       const now = performance.now(), e = exprNow(); drawnExpr = e;
       // 粘着の盛り上がり（従来の磁石と同じ。バーの上端に出る）
-      if (mem > .012) {
-        const yy = by, length = 43 + 42 * mem, amp = 4 + 17 * mem, ex0 = edgeX;
+      const liquidFade = clampN((now - liquidQuietUntil) / 150, 0, 1);
+      if (mem > .012 && liquidFade > 0) {
+        const yy = by - GAP, length = 43 + 42 * mem, amp = 4 + 17 * mem, ex0 = dockX(edgeX);
+        // 左右を独立して短くし、端で切断されたような形にしない。
+        const left = Math.max(0, Math.min(length, ex0 - bl - 3));
+        const right = Math.max(0, Math.min(length, br - ex0 - 3));
+        g.save(); g.beginPath(); g.rect(bl, 0, Math.max(0, br - bl), Math.max(0, yy)); g.clip();
         g.beginPath();
-        g.moveTo(ex0 - length, yy);
-        g.bezierCurveTo(ex0 - length * .38, yy, ex0 - length * .25, yy - amp, ex0, yy - amp);
-        g.bezierCurveTo(ex0 + length * .25, yy - amp, ex0 + length * .38, yy, ex0 + length, yy);
+        g.moveTo(ex0 - left, yy);
+        g.bezierCurveTo(ex0 - left * .38, yy, ex0 - left * .25, yy - amp, ex0, yy - amp);
+        g.bezierCurveTo(ex0 + right * .25, yy - amp, ex0 + right * .38, yy, ex0 + right, yy);
         g.closePath();
         const m = g.createLinearGradient(0, yy, 0, yy - amp);
         m.addColorStop(0, 'rgba(43,42,44,.95)'); m.addColorStop(1, 'rgba(31,30,32,.9)');
-        g.fillStyle = m; g.globalAlpha = Math.min(1, mem * 1.5); g.fill(); g.globalAlpha = 1;
+        g.fillStyle = m; g.globalAlpha = Math.min(1, mem * 1.5) * liquidFade; g.fill(); g.restore();
       }
       g.save();
       const sc = Math.max(.12, r / R);
-      if (perch) { g.beginPath(); g.rect(0, 0, W, by + 1); g.clip(); }
+      if (perch) { g.beginPath(); g.rect(0, 0, W, Math.max(0, bar.top - GAP)); g.clip(); }
       else {                                                                  // 浮いている時は影
         g.beginPath(); g.ellipse(x, y + r * 1.34, r * .95, r * .15, 0, 0, Math.PI * 2);
         g.fillStyle = 'rgba(110,116,142,.28)'; g.fill();
@@ -7258,7 +7286,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       }
       g.restore();
       // タップできる範囲（粘着中はバーのボタンにかぶらないよう、バーより上だけ）
-      const top = y - 32, hh = perch ? Math.max(20, by - top) : 64;
+      const top = Math.max(0, y - 32), hh = perch ? Math.max(0, Math.min(64, bar.top - GAP - top)) : 64;
       const sig = hh + '|' + (perch ? 1 : 0);
       if (sig !== hitSig) { hitSig = sig; hit.style.width = '64px'; hit.style.height = hh + 'px'; hit.style.borderRadius = perch ? '32px 32px 0 0' : '50%'; }
       hit.style.transform = `translate(${(x - 32).toFixed(1)}px,${top.toFixed(1)}px)`;
@@ -7271,7 +7299,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       const n = Math.max(1, Math.ceil(dt / .006));
       for (let i = 0; i < n; i++) update(dt / n);
       draw();
-      const animating = performance.now() - blinkT < 260;
+      const animating = performance.now() - blinkT < 260 || (mem > .012 && performance.now() < liquidQuietUntil + 150);
       if (!down && !animating && err < .06) idle++; else idle = 0;
       if (idle > 12) { last = 0; return; }        // 止まったら描画ループを休ませる
       raf = requestAnimationFrame(frame);
@@ -7310,8 +7338,8 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     window.addEventListener('resize', () => {
       const fx = x / (W || 1), fy = y / (H || 1);
       fit();
-      x = tx = clampN(fx * W, 18, W - 18);
-      if (!perch) y = ty = clampN(fy * H, 30, H - 30);
+      x = tx = freeX(fx * W);
+      if (!perch) y = ty = freeY(fy * H);
       placeChat(); loco.wake();
     });
     // まばたき／ねむくなる／バーの位置が変わった時の追従（止まっている間も気づけるよう軽く見張る）
@@ -7323,6 +7351,18 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       if (Math.abs(b.top - by) > .5 || Math.abs(b.l - bl) > 1 || Math.abs(b.r - br) > 1 || exprNow() !== drawnExpr) loco.wake();
     }, 300);
 
+    // バーの表示切替をポーリングより先に検知する。
+    const dock = $('dock'), app = $('app');
+    if (typeof MutationObserver !== 'undefined' && app) {
+      const mo = new MutationObserver(() => { if (loco.on) { syncBar(); draw(); loco.wake(); } });
+      mo.observe(app, { attributes: true, attributeFilter: ['class'] });
+      if (dock) mo.observe(dock, { subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'style'] });
+      document.querySelectorAll('#quiz-float, #pq-float, .panel').forEach(el => mo.observe(el, { attributes: true, attributeFilter: ['class', 'hidden'] }));
+    }
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(() => { if (loco.on) loco.wake(); });
+      document.querySelectorAll('#toolbar, #bar-edit, #bar-draw, #quiz-float, #pq-float, .panel').forEach(el => ro.observe(el));
+    }
     fit(); restore();
     loco.restorePos = () => { fit(); restore(); };
   }
