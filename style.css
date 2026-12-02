@@ -1349,3 +1349,9 @@ input[readonly], textarea[readonly] {
 #active-layer-name { min-width: 0; max-width: min(160px, 24vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #active-layer-name:empty { display: none; }
 @media (max-width: 600px) { #edit-badge { max-width: calc(50% - 78px); } #edit-badge i { flex-shrink: 0; } }
+
+/* LOCO response status */
+.lc-send:disabled { opacity: .55; cursor: default; }
+.lc-msg.lc-typing { color: var(--muted); animation: lc-thinking 1.6s ease-in-out infinite; }
+@keyframes lc-thinking { 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { .lc-msg.lc-typing { animation: none; } }
