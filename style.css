@@ -1345,13 +1345,25 @@ input[readonly], textarea[readonly] {
 #stats-metric-tabs { flex-wrap: wrap; }
 #stats-metric-tabs .danger { color: #b3261e; }
 
-/* 編集中の描画レイヤー名のみ表示（フォルダ名は表示しない） */
-#active-layer-name { min-width: 0; max-width: min(160px, 24vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#active-layer-name:empty { display: none; }
-@media (max-width: 600px) { #edit-badge { max-width: calc(50% - 78px); } #edit-badge i { flex-shrink: 0; } }
+/* Independent working-layer indicator below map mode tabs. */
+#work-layer-badge { position:absolute; top:calc(52px + env(safe-area-inset-top)); left:50%; transform:translateX(-50%); z-index:34; display:flex; align-items:center; gap:7px; max-width:80%; padding:5px 11px; background:#fff; border:1px solid #ddd; border-radius:999px; box-shadow:var(--shadow); pointer-events:none; font-size:11px; }
+#work-layer-badge span { color:var(--muted); white-space:nowrap; }
+#active-layer-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; }
+#app.quiz-playing #work-layer-badge, #app.pq-playing #work-layer-badge { display:none; }
+@media (min-width:1025px) { #app.panel-open #work-layer-badge { left:calc((100% - var(--panel-w)) / 2); } }
+#app.edit:has(#work-layer-badge:not(.hidden)) #mode-hint { top:calc(84px + env(safe-area-inset-top)); }
+#app.edit:has(#work-layer-badge:not(.hidden)) #update-bar { top:calc(122px + env(safe-area-inset-top)); }
 
 /* LOCO response status */
 .lc-send:disabled { opacity: .55; cursor: default; }
 .lc-msg.lc-typing { color: var(--muted); animation: lc-thinking 1.6s ease-in-out infinite; }
 @keyframes lc-thinking { 50% { opacity: .55; } }
 @media (prefers-reduced-motion: reduce) { .lc-msg.lc-typing { animation: none; } }
+
+#loco-status { flex:none; display:flex; align-items:center; gap:8px; padding:7px 16px; font-size:12px; color:var(--muted); border-top:1px solid #f0f0f0; background:#fff; }
+.lc-dots { display:inline-flex; gap:4px; }
+.lc-dots i { width:5px; height:5px; background:currentColor; border-radius:50%; animation:lc-thinking 1.2s infinite; }
+.lc-dots i:nth-child(2) { animation-delay:.2s; } .lc-dots i:nth-child(3) { animation-delay:.4s; }
+.lc-log .lc-msg { flex-shrink:0; }
+.lc-msg.source { padding:0 3px; font-size:10px; color:var(--muted); align-self:flex-start; }
+@media (prefers-reduced-motion:reduce) { .lc-dots i { animation:none; } }
