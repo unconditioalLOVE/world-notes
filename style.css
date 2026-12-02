@@ -652,6 +652,8 @@ input[readonly], textarea[readonly] {
 }
 .te-btn .icon { width: 14px; height: 14px; }
 .te-btn.danger { background: #fff; color: #b00000; box-shadow: var(--shadow); }
+.te-btn.on { background: #111; }
+.te-btn.snap { background: #1d6b4a; }
 #te-input {
   display: block;
   background: transparent;
@@ -893,7 +895,7 @@ input[readonly], textarea[readonly] {
   border-radius: 2px; border: 1px solid rgba(0,0,0,0.15);
 }
 
-/* 地図右下の凡例表（気候区分レイヤー表示時） */
+/* 地図右下の凡例表（気候区分レイヤー表示時）。小さく折りたたみ、タップで開閉 */
 #climate-legend {
   position: absolute;
   right: 12px;
@@ -902,15 +904,26 @@ input[readonly], textarea[readonly] {
   background: rgba(255,255,255,0.94);
   border: 1.5px solid #bbb;
   border-radius: 8px;
-  padding: 8px 10px 10px;
+  padding: 0;
   box-shadow: 0 4px 16px rgba(0,0,0,0.12);
-  pointer-events: none;
   max-width: min(320px, calc(100vw - 24px));
+  overflow: hidden;
 }
 #climate-legend.hidden { display: none; }
 #climate-legend .cl-title {
-  font-size: 11px; font-weight: 700; color: #222; margin-bottom: 6px; letter-spacing: 0.02em;
+  display: flex; align-items: center; gap: 6px; width: 100%;
+  border: none; background: transparent; cursor: pointer; font-family: inherit;
+  font-size: 11px; font-weight: 700; color: #222; letter-spacing: 0.02em;
+  padding: 6px 10px; text-align: left;
 }
+#climate-legend .cl-chev {
+  width: 6px; height: 6px; margin-left: auto; margin-top: -2px;
+  border-right: 1.6px solid #777; border-bottom: 1.6px solid #777;
+  transform: rotate(-135deg); transition: transform .18s;     /* 閉じている時は上向き（開くと下向き） */
+}
+#climate-legend.open .cl-chev { transform: rotate(45deg); margin-top: -4px; }
+#climate-legend .cl-body { display: none; padding: 0 10px 10px; }
+#climate-legend.open .cl-body { display: block; }
 #climate-legend table {
   border-collapse: collapse; font-size: 11px; color: #333; width: 100%;
 }
@@ -930,7 +943,6 @@ input[readonly], textarea[readonly] {
   #climate-legend {
     right: 8px;
     bottom: calc(var(--dock-h, 90px) + 8px);
-    padding: 6px 8px 8px;
     transform: scale(0.92);
     transform-origin: bottom right;
   }
@@ -1269,7 +1281,7 @@ input[readonly], textarea[readonly] {
 
 /* ================= LOCO ================= */
 #loco-canvas { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 50; pointer-events: none; }
-#loco-hit { position: fixed; left: 0; top: 0; width: 78px; height: 78px; z-index: 51; border-radius: 50%; touch-action: none; user-select: none; -webkit-user-select: none; cursor: pointer; outline: none; will-change: transform; }
+#loco-hit { position: fixed; left: 0; top: 0; width: 64px; height: 64px; z-index: 51; border-radius: 50%; touch-action: none; user-select: none; -webkit-user-select: none; cursor: pointer; outline: none; will-change: transform; }
 #loco-chat {
   position: fixed; z-index: 52; left: 10px; right: 10px; bottom: calc(var(--dock-h) + 10px + env(safe-area-inset-bottom));
   max-height: min(62dvh, 520px); display: flex; flex-direction: column;

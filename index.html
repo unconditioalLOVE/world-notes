@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>WORLD NOTES</title>
-  <link rel="stylesheet" href="style.css?v=48" />
+  <link rel="stylesheet" href="style.css?v=50" />
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 </head>
 <body>
@@ -28,6 +28,10 @@
         <button id="te-move" class="te-btn" title="ドラッグで移動">
           <svg viewBox="0 0 24 24" class="icon"><path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
           移動
+        </button>
+        <button id="te-rot" class="te-btn" title="ドラッグで傾きを変える（0°・90°・180°・270°でカチッと止まります）">
+          <svg viewBox="0 0 24 24" class="icon"><path d="M20 12a8 8 0 11-2.4-5.7M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span id="te-rot-label">回転</span>
         </button>
         <button id="te-del" class="te-btn danger" title="削除">
           <svg viewBox="0 0 24 24" class="icon"><path d="M5 7h14M9 7V5h6v2M8 7l1 12h6l1-12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -63,6 +67,14 @@
 
         <!-- ペン -->
         <div class="row opt" id="opt-pen">
+          <span class="opt-label">種類</span>
+          <div class="seg" id="seg-penkind">
+            <button data-pk="line">線</button>
+            <button data-pk="hachure" title="線に垂直な短い線を並べます（描いた向きの右側）">ケバ線</button>
+            <button data-pk="arrow" title="描き終えた向きに矢印の先を付けます">矢印</button>
+          </div>
+        </div>
+        <div class="row opt" id="opt-pen2">
           <span class="opt-label">線の位置</span>
           <div class="seg" id="seg-side">
             <button data-side="above">国境の上</button>
@@ -369,7 +381,7 @@
         <section class="acc-sec">
           <h4 class="acc-h">LOCO <span class="acc-tag">AIアシスタント</span></h4>
           <label class="acc-switch">
-            <span class="acc-switch-t">LOCOを表示<small>地理の質問に答え、ピンを操作します。下のメニューの上に、丸いキャラクターがちょこんと乗ります。押すと会話できます。ドラッグで動かせます。</small></span>
+            <span class="acc-switch-t">LOCOを表示<small>地理の質問に答え、ピンを操作します。下のメニューの上端に、丸いキャラクターが磁石のように粘着します。引き離して浮かせてから押すと会話できます。</small></span>
             <input type="checkbox" id="loco-toggle" role="switch" />
             <i aria-hidden="true"></i>
           </label>
@@ -587,7 +599,8 @@
 
     <div id="update-bar" class="hidden"><span>新しいバージョンがあります</span><button id="btn-update">更新</button></div>
     <div id="climate-legend" class="hidden" aria-label="気候区分の凡例">
-      <div class="cl-title">気候区分</div>
+      <button id="cl-toggle" class="cl-title" type="button" aria-expanded="false" aria-controls="cl-body">気候区分<span class="cl-chev" aria-hidden="true"></span></button>
+      <div id="cl-body" class="cl-body">
       <table>
         <thead><tr><th>熱帯</th><th>乾燥帯</th><th>温帯</th><th>亜寒帯</th><th>寒帯</th></tr></thead>
         <tbody>
@@ -621,6 +634,7 @@
           </tr>
         </tbody>
       </table>
+      </div>
     </div>
     <canvas id="loco-canvas" class="hidden" aria-hidden="true"></canvas>
     <div id="loco-hit" class="hidden" role="button" aria-label="LOCO" tabindex="-1"></div>
@@ -647,6 +661,6 @@
   <div id="stamp-backdrop" class="hidden"></div>
   <div id="stamp-menu" class="hidden" role="listbox" aria-label="スタンプ一覧"></div>
   <script src="firebase-config.js"></script>
-  <script src="app.js?v=48"></script>
+  <script src="app.js?v=50"></script>
 </body>
 </html>

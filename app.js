@@ -5,7 +5,7 @@
    * 定数
    * ======================================================= */
   const W = 1000;                       // 投影の基準サイズ（画面サイズに依存しない固定投影）
-  const BUILD = '2026-12-02-v48';
+  const BUILD = '2026-12-02-v50';
   const KEY = 'world-notes-v4';
   const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
   const TAP_DIST = 8;
@@ -453,6 +453,7 @@
     eraser: 'normal',        // normal | stroke | fill | pin | stamp
     side: 'above',
     landOnly: false,
+    penKind: 'line',          // ペンの種類：line（線）／hachure（ケバ線）／arrow（矢印）
     viewTarget: 'pin',
     color: '#1a1a1a',
     fillColor: FILL_DEFAULT,
@@ -1092,9 +1093,22 @@
     svgPins.append('g').attr('class', 'pins');
   }
 
+  // 気候区分の凡例：小さく折りたたんで、タップで開閉（選択は覚える。初期は閉じた状態）
+  const CL_OPEN = 'wn-climate-legend-open';
   function updateClimateLegend() {
     const el = $('climate-legend');
-    if (el) el.classList.toggle('hidden', !state.showClimate);
+    if (!el) return;
+    el.classList.toggle('hidden', !state.showClimate);
+    if (!el.dataset.bound) {
+      el.dataset.bound = '1';
+      const set = open => { el.classList.toggle('open', open); $('cl-toggle')?.setAttribute('aria-expanded', open ? 'true' : 'false'); };
+      set(lsGetSafe(CL_OPEN) === '1');
+      $('cl-toggle')?.addEventListener('click', () => {
+        const open = !el.classList.contains('open');
+        set(open);
+        try { localStorage.setItem(CL_OPEN, open ? '1' : '0'); } catch (_) { /* noop */ }
+      });
+    }
   }
 
   function applyGuides() {
@@ -1335,11 +1349,97 @@
     }
     return [x0 - pad, y0 - pad, x1 + pad, y1 + pad];
   }
+  /* ---------- ペンの種類：ケバ線・矢印 ---------- */
+  // 矢印の向き：描き終えた終点に向かう進行方向。最後の2点ではなく、終点から約16px手前までの軌跡を使う。
+  // 終点から2px以内（指を離す時のブレ）は除き、軌跡を1pxごとに拾って、その点群にいちばん合う直線（主軸）の向きを取る。
+  // 終点そのものを基準にしないので、終点付近の細かいブレや、最後の小さな折れ返しに引っ張られにくい。
+  // 向きの正負は、窓の中で終点へ進んでいる側に合わせる。直線が定まらない（短い・ほぼ一周）時は窓を30px→56pxと広げる。
+  function arrowAngle(m, k) {
+    const n = m.length;
+    if (n < 2) return null;
+    const E = m[n - 1];
+    for (const win of [16, 30, 56]) {
+      const S = [];
+      let acc = 0, next = 2;
+      for (let i = n - 1; i > 0 && next <= win; i--) {
+        const a = m[i], b = m[i - 1];
+        const seg = Math.hypot(a[0] - b[0], a[1] - b[1]) * k;
+        if (seg <= 0) continue;
+        while (next <= acc + seg && next <= win) {
+          const t = (next - acc) / seg;
+          S.push([(a[0] + (b[0] - a[0]) * t) * k, (a[1] + (b[1] - a[1]) * t) * k]);
+          next += 1;
+        }
+        acc += seg;
+      }
+      if (S.length < 2) continue;
+      let mx = 0, my = 0;
+      S.forEach(p => { mx += p[0]; my += p[1]; });
+      mx /= S.length; my /= S.length;
+      let sxx = 0, syy = 0, sxy = 0;
+      S.forEach(p => { const dx = p[0] - mx, dy = p[1] - my; sxx += dx * dx; syy += dy * dy; sxy += dx * dy; });
+      const tr = sxx + syy, df = Math.sqrt((sxx - syy) * (sxx - syy) + 4 * sxy * sxy);
+      const l1 = (tr + df) / 2, l2 = (tr - df) / 2;
+      if (l1 / S.length < .25 || l2 > l1 * .5) continue;                     // 一直線に近くない → 窓を広げる
+      let ang = .5 * Math.atan2(2 * sxy, sxx - syy);
+      if ((E[0] * k - mx) * Math.cos(ang) + (E[1] * k - my) * Math.sin(ang) < 0) ang += Math.PI;
+      return Math.atan2(Math.sin(ang), Math.cos(ang));
+    }
+    // 最後の手段：終点から最も離れた点への向き
+    let best = null, bd = 0;
+    for (let i = 0; i < n - 1; i++) { const d = Math.hypot(E[0] - m[i][0], E[1] - m[i][1]); if (d > bd) { bd = d; best = m[i]; } }
+    return best ? Math.atan2(E[1] - best[1], E[0] - best[0]) : null;
+  }
+  // ケバ線：線に垂直な短い線を一定間隔で並べる（描いた向きの右側・長短交互）。幅を基準にするので拡大縮小しても形は変わらない
+  function hachureTicks(m, w) {
+    const cum = [0];
+    for (let i = 1; i < m.length; i++) cum.push(cum[i - 1] + Math.hypot(m[i][0] - m[i - 1][0], m[i][1] - m[i - 1][1]));
+    const total = cum[cum.length - 1];
+    let gap = w * 5.2;
+    if (total / gap > 4000) gap = total / 4000;
+    const at = d => {
+      let lo = 0, hi = cum.length - 1;
+      while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (cum[mid] <= d) lo = mid; else hi = mid; }
+      const seg = cum[hi] - cum[lo], t = seg ? clamp((d - cum[lo]) / seg, 0, 1) : 0;
+      return [m[lo][0] + (m[hi][0] - m[lo][0]) * t, m[lo][1] + (m[hi][1] - m[lo][1]) * t];
+    };
+    const out = [];
+    for (let d = gap * 0.5, i = 0; d <= total; d += gap, i++) {
+      const p = at(d), a = at(Math.max(0, d - gap * 0.6)), b = at(Math.min(total, d + gap * 0.6));
+      let tx = b[0] - a[0], ty = b[1] - a[1];
+      const tl = Math.hypot(tx, ty);
+      if (!tl) continue;
+      tx /= tl; ty /= tl;
+      out.push([p[0], p[1], -ty, tx, i % 2 === 0 ? w * 4.6 : w * 2.8]);
+    }
+    return out;
+  }
+  function strokeExtras(c, s, m) {
+    if (s.kind === 'hachure') {
+      let hk = s._hk;
+      if (!hk || hk.n !== m.length || hk.w !== s.width) { hk = { n: m.length, w: s.width, t: hachureTicks(m, s.width) }; s._hk = hk; }
+      c.lineWidth = s.width * 0.8;
+      c.beginPath();
+      hk.t.forEach(t => { c.moveTo(t[0], t[1]); c.lineTo(t[0] + t[2] * t[4], t[1] + t[3] * t[4]); });
+      c.stroke();
+    } else if (s.kind === 'arrow') {
+      const ang = typeof s.ang === 'number' ? s.ang : arrowAngle(m, state.transform.k);    // 保存済みは描き終えた時に確定した向き
+      if (ang == null) return;
+      const E = m[m.length - 1], L = s.hl || (s.pts ? s.width * 6 : Math.max(s.width * 6, 12 / state.transform.k)), th = Math.PI * 28 / 180;
+      c.beginPath();
+      [-1, 1].forEach(sg => {
+        const a = ang + Math.PI + sg * th;
+        c.moveTo(E[0], E[1]); c.lineTo(E[0] + L * Math.cos(a), E[1] + L * Math.sin(a));
+      });
+      c.stroke();
+    }
+  }
+
   function drawStroke(c, s) {
     const m = mpts(s);
     if (m.length < 2) return;
     // 画面外の線は描かない（見た目は同じ）
-    const pad = (s.width || 1) * 0.5 + 2;
+    const pad = (s.width || 1) * 0.5 + 2 + (s.kind ? Math.max((s.width || 1) * 6, s.hl || 12 / state.transform.k) + 2 : 0);
     let bb = s._bb;
     if (!bb) { bb = strokeBBox(m, pad); s._bb = bb; }
     const v = viewportMap();
@@ -1353,6 +1453,7 @@
     c.moveTo(m[0][0], m[0][1]);
     for (let i = 1; i < m.length; i++) c.lineTo(m[i][0], m[i][1]);
     c.stroke();
+    if (s.kind && s.type === 'pen') strokeExtras(c, s, m);
     c.globalCompositeOperation = 'source-over';
   }
 
@@ -1422,6 +1523,10 @@
       const m = projection([t.lon, t.lat]);
       c.save();
       c.translate(m[0], m[1]);
+      if (t.rot) {                                           // 回転は文字枠の中心まわり
+        const q = measureText(t);
+        c.translate(q.w / 2, q.h / 2); c.rotate(t.rot * Math.PI / 180); c.translate(-q.w / 2, -q.h / 2);
+      }
       c.scale(t.size / 100, t.size / 100);
       c.font = FONT;
       c.textBaseline = 'top';
@@ -1484,6 +1589,7 @@
     target.moveTo(m[0][0], m[0][1]);
     for (let i = 1; i < m.length; i++) target.lineTo(m[i][0], m[i][1]);
     target.stroke();
+    if (s.kind && s.type === 'pen') strokeExtras(target, s, m);
     target.restore();
   }
 
@@ -1651,6 +1757,7 @@
       width: eraser ? Math.max(w * 3, 10 / state.transform.k) : w,
       above: state.side === 'above',
       land: !eraser && state.landOnly,
+      kind: !eraser && state.penKind !== 'line' ? state.penKind : undefined,
       m: [toMap(sx, sy)]
     };
     if (eraser) eraseLassoAt(sx, sy);
@@ -1691,10 +1798,14 @@
     const layer = activeLayer();
     if (!s || !layer) { redraw(); return; }
     let m = s.m;
+    // 矢印の向きは描き終えた時に確定する（簡略化する前の生の軌跡で判定。あとから変わらない）
+    const ang = s.kind === 'arrow' && m.length > 1 ? arrowAngle(m, state.transform.k) : null;
     if (m.length === 1) m = [m[0], [m[0][0] + 0.0005, m[0][1]]];
     m = simplifyMapPts(m, s.width || 1);
     const stroke = {
       type: s.type, color: s.color, width: +s.width.toFixed(4), above: s.above, land: s.land,
+      ...(s.type === 'pen' && (s.kind === 'hachure' || s.kind === 'arrow') ? { kind: s.kind } : {}),
+      ...(ang != null ? { ang: +ang.toFixed(4), hl: +Math.max(s.width * 6, 12 / state.transform.k).toFixed(4) } : {}),
       pts: m.map(p => { const ll = projection.invert(p); return [round4(ll[0]), round4(ll[1])]; })
     };
     mcache.set(stroke, m);
@@ -1948,7 +2059,14 @@
       if (!layer.visible) continue;
       for (let j = layer.texts.length - 1; j >= 0; j--) {
         const t = layer.texts[j], r = textRect(t);
-        if (sx >= r.x0 && sx <= r.x1 && sy >= r.y0 && sy <= r.y1) return { layer, t };
+        let qx = sx, qy = sy;
+        if (t.rot) {                                         // 回転している文字は、タップ位置を逆回転して判定
+          const q = measureText(t), k = state.transform.k, m = projection([t.lon, t.lat]);
+          const cx = state.transform.x + (m[0] + q.w / 2) * k, cy = state.transform.y + (m[1] + q.h / 2) * k;
+          const a = -t.rot * Math.PI / 180, dx = sx - cx, dy = sy - cy;
+          qx = cx + dx * Math.cos(a) - dy * Math.sin(a); qy = cy + dx * Math.sin(a) + dy * Math.cos(a);
+        }
+        if (qx >= r.x0 && qx <= r.x1 && qy >= r.y0 && qy <= r.y1) return { layer, t };
       }
     }
     return null;
@@ -1965,6 +2083,7 @@
       if ($('size-slider')) $('size-slider').value = state.sizeT.text;
     }
     $('text-editor').classList.remove('hidden');
+    $('text-color-picker').value = sel.t.color || '#1a1a1a';      // 選択した文字の色を表示（ここで変えるとその文字の色が変わる）
     positionEditor();
     redraw();
     updateSizePreview();
@@ -2006,8 +2125,20 @@
     tctx.font = `600 ${px}px -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif`;
     const w = Math.max(...lines.map(l => tctx.measureText(l || ' ').width));
     inp.style.width = Math.max(60, Math.ceil(w) + 18) + 'px';
-    inp.style.height = Math.ceil(lines.length * px * 1.25 + 8) + 'px';
+    const h = lines.length * px * 1.25;
+    inp.style.height = Math.ceil(h + 8) + 'px';
+    // 回転：描画と同じく文字枠の中心まわり。操作バーは回転した枠の上に退避（回転ドラッグ中は動かさない）
+    const rot = t.rot || 0, th = rot * Math.PI / 180;
+    inp.style.transformOrigin = (w / 2 + 3.5) + 'px ' + (h / 2 + 3.5) + 'px';
+    inp.style.transform = rot ? `rotate(${rot}deg)` : '';
+    const bar = ed.querySelector('.te-bar');
+    if (bar && !rotDrag) {
+      const hw = (Math.abs(w * Math.cos(th)) + Math.abs(h * Math.sin(th))) / 2 + 4, hh = (Math.abs(w * Math.sin(th)) + Math.abs(h * Math.cos(th))) / 2 + 4;
+      bar.style.transform = rot ? `translate(${(w / 2 + 4 - hw).toFixed(1)}px,${(h / 2 + 4 - hh).toFixed(1)}px)` : '';
+    }
+    const rb = $('te-rot-label'); if (rb) rb.textContent = rot ? Math.round(rot) + '°' : '回転';
   }
+  let rotDrag = null;
 
   function bindText() {
     const inp = $('te-input');
@@ -2026,6 +2157,38 @@
       save(); redraw();
       showToast('テキストを削除しました');
     };
+    // 回転ハンドル：ドラッグで傾きを変える。0°・90°・180°・270°の近くでは、その角度にスナップ
+    const rb = $('te-rot');
+    rb.addEventListener('pointerdown', e => {
+      const sel = state.textSel; if (!sel) return;
+      e.preventDefault();
+      rb.setPointerCapture(e.pointerId);
+      const r = inp.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;   // 回転しても中心は同じ
+      rotDrag = { cx, cy, a0: Math.atan2(e.clientY - cy, e.clientX - cx), r0: sel.t.rot || 0, snapped: false };
+      rb.classList.add('on');
+    });
+    rb.addEventListener('pointermove', e => {
+      const sel = state.textSel; if (!rotDrag || !sel) return;
+      const a = Math.atan2(e.clientY - rotDrag.cy, e.clientX - rotDrag.cx);
+      let deg = rotDrag.r0 + (a - rotDrag.a0) * 180 / Math.PI;
+      deg = ((deg % 360) + 360) % 360;
+      const near = Math.round(deg / 90) * 90;
+      const snap = Math.abs(deg - near) <= 6;
+      if (snap) deg = near % 360;
+      if (snap && !rotDrag.snapped) { try { navigator.vibrate && navigator.vibrate(8); } catch (_) { /* noop */ } }
+      rotDrag.snapped = snap;
+      rb.classList.toggle('snap', snap);
+      sel.t.rot = deg < .05 || deg > 359.95 ? 0 : Math.round(deg * 10) / 10;
+      if (!sel.t.rot) delete sel.t.rot;
+      positionEditor();
+    });
+    const rend = () => {
+      if (!rotDrag) return;
+      rotDrag = null; rb.classList.remove('on', 'snap');
+      positionEditor(); save();
+    };
+    rb.addEventListener('pointerup', rend);
+    rb.addEventListener('pointercancel', rend);
     // 移動ハンドル
     const mv = $('te-move');
     let drag = null;
@@ -5936,6 +6099,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     $('seg-cat').querySelectorAll('button').forEach(b => b.classList.toggle('active', b.dataset.cat === state.stampCat));
     $('seg-stampmode').querySelectorAll('button').forEach(b => b.classList.toggle('active', b.dataset.sm === state.stampMode));
     $('btn-landonly').classList.toggle('on', state.landOnly);
+    $('seg-penkind').querySelectorAll('button').forEach(b => b.classList.toggle('active', b.dataset.pk === state.penKind));
     syncNavTabs();
 
     const s = state.sub, agri = stampLasso(stampDef());
@@ -5947,6 +6111,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     $('seg-fillside').querySelectorAll('button').forEach(b => b.classList.toggle('active', b.dataset.fs === (s === 'stamp' ? state.stampSide : state.fillSide)));
     $('btn-overpin').classList.toggle('on', state.overPin);
     show('opt-pen', s === 'pen');
+    show('opt-pen2', s === 'pen');
     show('opt-eraser', s === 'eraser');
     show('opt-text', s === 'text');
     show('opt-stamp', s === 'stamp');
@@ -5960,7 +6125,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     $('width-label').textContent = s === 'eraser' ? '消しゴム' : s === 'text' ? '文字サイズ' : '太さ';
     $('size-slider').value = state.sizeT[sizeKey()];
     $('color-picker').value = state.color;
-    $('text-color-picker').value = state.color;
+    $('text-color-picker').value = state.textSel ? (state.textSel.t.color || '#1a1a1a') : state.color;
     $('fill-color').value = state.fillColor;
     $('solid-color').value = state.solidColor;
     $('btn-solid').classList.toggle('active', state.solid);
@@ -6094,10 +6259,17 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     $('btn-overpin').onclick = () => { state.overPin = !state.overPin; updateUI(); };
     $('btn-solid').onclick = () => { state.solid = !state.solid; updateUI(); };
     $('btn-landonly').onclick = () => { state.landOnly = !state.landOnly; updateUI(); };
+    $('seg-penkind').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { state.penKind = b.dataset.pk; updateUI(); } });
     $('btn-clear-layer').onclick = clearActiveLayer;
     $('btn-target-clear').onclick = () => { state.lassoKey = null; updateUI(); renderHighlight(); };
 
-    const setColor = v => { state.color = v; $('color-picker').value = v; $('text-color-picker').value = v; updateSizePreview(); };
+    const setColor = v => {
+      state.color = v; $('color-picker').value = v; $('text-color-picker').value = v; updateSizePreview();
+      if (state.textSel) {                      // テキスト選択中は、入力後でもその文字の色を変えられる
+        state.textSel.t.color = v;
+        positionEditor(); redraw(); saveSoon();
+      }
+    };
     $('color-picker').oninput = e => setColor(e.target.value);
     $('text-color-picker').oninput = e => setColor(e.target.value);
     $('fill-color').oninput = e => { state.fillColor = e.target.value; rebuildPatternChips(); };
@@ -6820,9 +6992,10 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     if (was) { loco.placeChat?.(); loco.setExpr?.('happy', 1200); }
   }
 
-  /* ---------- LOCO：下部メニュー（編集・ピン・国メモ…）の上にちょこんと乗るキャラクター ---------- */
-  // 丸い体・縦長の目・輪っか・星。メニューの上端に乗り、ドラッグで外せる（外すと浮いて影が出る）。
-  // パネルが開いている時は、その上端に乗る。表情：通常・うれしい・びっくり・考え中（?）・ねむい・読書（会話中）
+  /* ---------- LOCO：下部メニュー（編集・ピン・国メモ…）の上端に粘着するキャラクター ---------- */
+  // 動きは従来のLOCOと同じ：磁石のように粘着（85px以内）→ 小さくなる。120px以上引くと粘りながら離れる。
+  // 粘着中はタップしても反応しない。離して浮かせた状態でタップすると会話が開く。
+  // 粘着先は画面の端ではなく、いちばん上に出ている下のバー／下から出るパネルの上端
   function locoStart() {
     if (loco.started) return;
     const cv = $('loco-canvas'), hit = $('loco-hit'), chat = $('loco-chat');
@@ -6830,29 +7003,28 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     loco.started = true;
     const g = cv.getContext('2d');
     let W = innerWidth, H = innerHeight, dpr = 1;
-    const R = 25, D = 2 * R, PEEK = .64, SNAP = 70, DETACH = 125;
-    const INK = '#23252f', STAR = '#5f6380';
-    let x = 60, y = H, vx = 0, vy = 0, tx = x, ty = y, perch = 1;
-    let by = H, bl = 0, br = W, show = PEEK, vs = 0, bar = { top: H, l: 0, r: W };
-    let down = false, px = 0, py = 0, ox = 0, oy = 0, last = 0, travel = 0, t0 = 0, dragT = 0;
+    const SNAP = 85, DETACH = 120, R = 25, INK = '#23252f', STAR = '#5f6380';
+    let x = 60, y = H * 0.55, r = 13, vx = 0, vy = 0, vr = 0, tx = x, ty = y, perch = 1, mem = 0, vm = 0, edgeX = x;
+    let by = H, bl = 0, br = W, bar = { top: H, l: 0, r: W };
+    let down = false, px = 0, py = 0, ox = 0, oy = 0, last = 0, travel = 0, t0 = 0, stuckAtDown = false, justSnapped = false, dragT = 0;
     let raf = 0, idle = 0, err = 1;
-    let expr = 'normal', exprT = 0, lastAct = performance.now(), blinkT = -1e9, drawnExpr = '', hitSig = '', chatSig = '';
+    let expr = 'normal', exprT = 0, lastAct = performance.now(), blinkT = -1e9, drawnExpr = '', hitSig = '';
     const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
 
-    // 乗る場所：いちばん上に出ている「下のバー／下から出るパネル」の上端
+    // 粘着先：いちばん上に出ている「下のバー／下から出るパネル」の上端
     function probeBar() {
       let best = null;
       document.querySelectorAll('#toolbar, #bar-edit, #bar-draw, #quiz-float, #pq-float, .panel').forEach(el => {
         const cs = getComputedStyle(el);
         if (cs.display === 'none' || cs.visibility === 'hidden') return;
-        const r = el.getBoundingClientRect();
-        if (r.width < 60 || r.height < 20 || r.bottom < H * .4 || r.top >= H) return;
-        if (el.classList.contains('panel') && r.width < W - 4) return;      // PCの右側パネルには乗らない
-        if (!best || r.top < best.top) best = { top: r.top, l: r.left, r: r.right };
+        const rc = el.getBoundingClientRect();
+        if (rc.width < 60 || rc.height < 20 || rc.bottom < H * .4 || rc.top >= H) return;
+        if (el.classList.contains('panel') && rc.width < W - 4) return;      // PCの右側パネルには粘着しない
+        if (!best || rc.top < best.top) best = { top: rc.top, l: rc.left, r: rc.right };
       });
       return best || { top: H, l: 0, r: W };
     }
-    const perchLo = () => bl + R + 14, perchHi = () => br - R - 14;
+    const spanLo = () => bl + 22, spanHi = () => br - 22;
 
     function fit() {
       W = window.innerWidth; H = window.innerHeight; dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -6864,21 +7036,22 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       let p = null;
       try { p = JSON.parse(lsGet(LOCO_POS, 'null')); } catch { p = null; }
       if (p && p.v === 2 && !p.perch && Number.isFinite(p.x) && Number.isFinite(p.y)) {
-        perch = 0; x = tx = clampN(p.x * W, R + 6, W - R - 6); y = ty = clampN(p.y * H, R + 8, H - R - 8);
+        perch = 0; r = R; mem = 0;
+        x = tx = clampN(p.x * W, 18, W - 18); y = ty = clampN(p.y * H, 30, H - 30);
       } else {
-        perch = 1;
+        perch = 1; r = 13; mem = 1;
         const fx = p && p.v === 2 && Number.isFinite(p.x) ? p.x * W : bl + (br - bl) * .22;
-        x = tx = perchHi() > perchLo() ? clampN(fx, perchLo(), perchHi()) : (bl + br) / 2;
-        show = PEEK; vs = 0; y = ty = by - show * D + R;
+        x = tx = spanHi() > spanLo() ? clampN(fx, spanLo(), spanHi()) : (bl + br) / 2;
+        y = ty = by - r * .45; edgeX = x;
       }
-      vx = vy = 0;
+      vx = vy = vr = vm = 0;
     }
-    function savePos() { try { localStorage.setItem(LOCO_POS, JSON.stringify({ v: 2, perch, x: clampN(perch ? x : tx, 0, W) / W, y: clampN(perch ? y : ty, 0, H) / H })); } catch (_) { /* noop */ } }
+    function savePos() { try { localStorage.setItem(LOCO_POS, JSON.stringify({ v: 2, perch, x: clampN(x, 0, W) / W, y: clampN(perch ? by : ty, 0, H) / H })); } catch (_) { /* noop */ } }
 
-    function checkPerch() {
-      const inX = tx > bar.l - 30 && tx < bar.r + 30;
-      if (perch) { if (ty < bar.top - DETACH || !inX) perch = 0; }
-      else if (ty > bar.top - SNAP && inX) { perch = 1; vy = Math.min(vy, 0); }
+    function checkSnap() {
+      const inX = tx > bar.l - 30 && tx < bar.r + 30, dist = bar.top - ty;
+      if (perch) { if (dist > DETACH || !inX) perch = 0; }
+      else if (dist <= SNAP && inX) { perch = 1; justSnapped = true; }
     }
     function exprNow() {
       const now = performance.now();
@@ -6894,23 +7067,31 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     function update(dt) {
       bar = probeBar();
       by += (bar.top - by) * Math.min(1, dt * 16); bl = bar.l; br = bar.r;
-      if (down) checkPerch();
-      let goalX, goalY, gs = PEEK;
+      if (down) checkSnap();
+      const dist = by - ty;
+      const stretch = perch && down ? clampN((dist - SNAP) / (DETACH - SNAP), 0, 1) : 0;
+      const goalR = perch ? 13 + 3 * stretch * stretch : R;
+      let goalX, goalY;
       if (perch) {
-        goalX = perchHi() > perchLo() ? clampN(tx, perchLo(), perchHi()) : (bl + br) / 2;
-        gs = loco.chatOpen ? 1 : PEEK;                           // 会話中はメニューの上にまるごと出てくる
-        vs += (380 * (gs - show) - 2 * Math.sqrt(380) * .7 * vs) * dt; show += vs * dt;
-        goalY = by - show * D + R;
+        goalX = spanHi() > spanLo() ? clampN(tx, spanLo(), spanHi()) : (bl + br) / 2;
+        goalY = by - goalR * .45 - 15 * stretch * stretch;
+      } else { goalX = clampN(tx, 18, W - 18); goalY = clampN(ty, 30, H - 30); }
+      if (justSnapped) { vy = 0; justSnapped = false; }
+      if (perch) {                                    // 粘着：バーに垂直な向き（縦）は強く引き寄せ、バーに沿う向き（横）は従来の追従
+        vy += (1600 * (goalY - y) - 2 * Math.sqrt(1600) * .85 * vy) * dt;
+        vx += (440 * (goalX - x) - 38 * vx) * dt;
       } else {
-        goalX = clampN(tx, R + 6, W - R - 6); goalY = clampN(ty, R + 8, H - R - 8);
-        show = PEEK; vs = 0;
+        vx += (430 * (goalX - x) - 2 * Math.sqrt(430) * .85 * vx) * dt;
+        vy += (440 * (goalY - y) - 38 * vy) * dt;
       }
-      const ky = perch ? 520 : 440;
-      vx += (430 * (goalX - x) - 2 * Math.sqrt(430) * .8 * vx) * dt;
-      vy += (ky * (goalY - y) - 2 * Math.sqrt(ky) * .8 * vy) * dt;
-      x += vx * dt; y += vy * dt;
-      err = Math.abs(goalX - x) + Math.abs(goalY - y) + Math.abs(gs - show) * 20 + Math.abs(bar.top - by)
-        + Math.abs(vx) + Math.abs(vy) + Math.abs(vs) * 20;
+      vr += (950 * (goalR - r) - 54 * vr) * dt;
+      x += vx * dt; y += vy * dt; r += vr * dt;
+      const want = perch ? 1 + .16 * stretch : 0;
+      vm += (480 * (want - mem) - 37 * vm) * dt;
+      mem = clampN(mem + vm * dt, 0, 1.16);
+      if (perch) edgeX += (x - edgeX) * Math.min(1, dt * 35);
+      err = Math.abs(goalX - x) + Math.abs(goalY - y) + Math.abs(goalR - r) + Math.abs(want - mem) * 10 + (perch ? Math.abs(x - edgeX) : 0) + Math.abs(bar.top - by)
+        + Math.abs(vx) + Math.abs(vy) + Math.abs(vr) + Math.abs(vm) * 10;
     }
 
     const star = (cx, cy, s) => {
@@ -6924,14 +7105,26 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     function draw() {
       g.clearRect(0, 0, W, H);
       const now = performance.now(), e = exprNow(); drawnExpr = e;
+      // 粘着の盛り上がり（従来の磁石と同じ。バーの上端に出る）
+      if (mem > .012) {
+        const yy = by, length = 43 + 42 * mem, amp = 4 + 17 * mem, ex0 = edgeX;
+        g.beginPath();
+        g.moveTo(ex0 - length, yy);
+        g.bezierCurveTo(ex0 - length * .38, yy, ex0 - length * .25, yy - amp, ex0, yy - amp);
+        g.bezierCurveTo(ex0 + length * .25, yy - amp, ex0 + length * .38, yy, ex0 + length, yy);
+        g.closePath();
+        const m = g.createLinearGradient(0, yy, 0, yy - amp);
+        m.addColorStop(0, 'rgba(43,42,44,.95)'); m.addColorStop(1, 'rgba(31,30,32,.9)');
+        g.fillStyle = m; g.globalAlpha = Math.min(1, mem * 1.5); g.fill(); g.globalAlpha = 1;
+      }
       g.save();
-      if (perch) { g.beginPath(); g.rect(0, 0, W, by + 1); g.clip(); }       // メニューの後ろから顔を出す
+      const sc = Math.max(.12, r / R);
+      if (perch) { g.beginPath(); g.rect(0, 0, W, by + 1); g.clip(); }
       else {                                                                  // 浮いている時は影
-        g.beginPath(); g.ellipse(x, y + R * 1.34, R * .95, R * .15, 0, 0, Math.PI * 2);
+        g.beginPath(); g.ellipse(x, y + r * 1.34, r * .95, r * .15, 0, 0, Math.PI * 2);
         g.fillStyle = 'rgba(110,116,142,.28)'; g.fill();
       }
-      g.translate(x, y);
-      g.rotate(clampN(vx / 1400, -.22, .22));
+      g.translate(x, y); g.scale(sc, sc);
       // 輪っか（後ろ半分 → 体 → 手前半分）
       const ringW = R * .15, rc = R * .16, rx = R * 1.5, ry = R * .42, rot = -.34;
       g.lineCap = 'round'; g.lineWidth = ringW;
@@ -6944,7 +7137,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       g.lineWidth = ringW; g.strokeStyle = 'rgba(128,134,164,.72)';
       g.beginPath(); g.ellipse(0, rc, rx, ry, rot, 0, Math.PI); g.stroke();
       star(R * .98, -R * .98, R * .4);
-      // 目
+      // 目（まっすぐ縦の「| |」）
       const bp = (now - blinkT) / 160, blink = bp >= 0 && bp < 1 ? Math.max(.06, Math.abs(Math.cos(bp * Math.PI))) : 1;
       const ey = -R * .04, ex = R * .31;
       g.strokeStyle = INK; g.lineWidth = R * .13; g.lineCap = 'round';
@@ -6953,10 +7146,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
         g.beginPath();
         if (e === 'happy') g.arc(cx, ey + R * .12, R * .16, Math.PI * 1.1, Math.PI * 1.9);
         else if (e === 'sleepy') g.arc(cx, ey - R * .02, R * .14, Math.PI * .14, Math.PI * .86);
-        else {
-          const hl = R * .2 * blink, tl = -sd * .1;
-          g.moveTo(cx - Math.sin(tl) * hl, ey - Math.cos(tl) * hl); g.lineTo(cx + Math.sin(tl) * hl, ey + Math.cos(tl) * hl);
-        }
+        else { const hl = R * .2 * blink; g.moveTo(cx, ey - hl); g.lineTo(cx, ey + hl); }
         g.stroke();
       });
       // 飾り（?・!!・zz）
@@ -6967,7 +7157,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
         g.font = `700 ${R * .5}px system-ui, sans-serif`; g.fillText('Z', -R * .95, -R * 1.18);
         g.font = `700 ${R * .36}px system-ui, sans-serif`; g.fillText('z', -R * 1.3, -R * .8);
       }
-      // 本を読む
+      // 本を読む（会話中）
       if (e === 'read') {
         g.beginPath();
         g.moveTo(-R * .95, R * .42); g.lineTo(0, R * .56); g.lineTo(R * .95, R * .42);
@@ -6988,17 +7178,13 @@ JSONのみで回答してください（説明文・コードブロックは禁�
         });
       }
       g.restore();
-      // タップできる範囲（乗っている時はメニューのボタンにかぶらないよう、バーより上だけ）
-      const hw = 78, top = perch ? y - R - 14 : y - 39, hh = perch ? Math.max(24, by - top) : 78;
-      const sig = hw + '|' + hh + '|' + (perch ? 1 : 0);
-      if (sig !== hitSig) { hitSig = sig; hit.style.width = hw + 'px'; hit.style.height = hh + 'px'; hit.style.borderRadius = perch ? '39px 39px 0 0' : '50%'; }
-      hit.style.transform = `translate(${(x - hw / 2).toFixed(1)}px,${top.toFixed(1)}px)`;
+      // タップできる範囲（粘着中はバーのボタンにかぶらないよう、バーより上だけ）
+      const top = y - 32, hh = perch ? Math.max(20, by - top) : 64;
+      const sig = hh + '|' + (perch ? 1 : 0);
+      if (sig !== hitSig) { hitSig = sig; hit.style.width = '64px'; hit.style.height = hh + 'px'; hit.style.borderRadius = perch ? '32px 32px 0 0' : '50%'; }
+      hit.style.transform = `translate(${(x - 32).toFixed(1)}px,${top.toFixed(1)}px)`;
     }
-    function placeChat() {
-      chat.classList.toggle('at-right', x > W / 2);
-      const b = perch && loco.chatOpen ? Math.max(10, Math.round(H - (by - D - 18))) + 'px' : '';
-      if (b !== chatSig) { chatSig = b; chat.style.bottom = b; }
-    }
+    function placeChat() { chat.classList.toggle('at-right', x > W / 2); }
     function frame(t) {
       raf = 0;
       if (!loco.on) return;
@@ -7006,7 +7192,6 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       const n = Math.max(1, Math.ceil(dt / .006));
       for (let i = 0; i < n; i++) update(dt / n);
       draw();
-      if (loco.chatOpen) placeChat();
       const animating = performance.now() - blinkT < 260;
       if (!down && !animating && err < .06) idle++; else idle = 0;
       if (idle > 12) { last = 0; return; }        // 止まったら描画ループを休ませる
@@ -7020,24 +7205,24 @@ JSONのみで回答してください（説明文・コードブロックは禁�
 
     hit.addEventListener('pointerdown', e => {
       e.preventDefault(); e.stopPropagation();
-      down = true; t0 = dragT = lastAct = performance.now();
-      px = e.clientX; py = e.clientY; ox = x - px; oy = y - py; tx = x; ty = y; travel = 0;
+      down = true; stuckAtDown = !!perch; t0 = dragT = lastAct = performance.now();
+      px = e.clientX; py = e.clientY; ox = x - px; oy = perch ? 0 : y - py; tx = px + ox; ty = py + oy; travel = 0;
       try { hit.setPointerCapture(e.pointerId); } catch (_) { /* noop */ }
       loco.wake();
     });
     hit.addEventListener('pointermove', e => {
       if (!down) return;
       travel += Math.hypot(e.clientX - px, e.clientY - py); px = e.clientX; py = e.clientY;
-      tx = clampN(px + ox, -R, W + R); ty = clampN(py + oy, R + 8, H + R);
+      tx = clampN(px + ox, -12, W + 12); ty = clampN(py + oy, 32, H + 12);
       loco.wake();
     });
     function end(e) {
       if (!down) return;
-      checkPerch(); down = false;
-      if (!perch) { tx = clampN(tx, R + 6, W - R - 6); ty = clampN(ty, R + 8, H - R - 8); }
-      const tap = e.type === 'pointerup' && travel < 8 && performance.now() - t0 < 600;
+      checkSnap(); down = false;
+      if (!perch) { tx = clampN(tx, 26, W - 26); ty = clampN(ty, 32, H - 32); }
+      const tap = e.type === 'pointerup' && travel < 8 && performance.now() - t0 < 600 && !stuckAtDown && !perch;
       savePos(); loco.wake();
-      if (tap) { if (loco.chatOpen) locoCloseChat(); else locoOpenChat(); }
+      if (tap) { if (loco.chatOpen) locoCloseChat(); else locoOpenChat(); }   // 粘着中は何も起きない
     }
     hit.addEventListener('pointerup', end);
     hit.addEventListener('pointercancel', end);
@@ -7046,10 +7231,11 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     window.addEventListener('resize', () => {
       const fx = x / (W || 1), fy = y / (H || 1);
       fit();
-      if (perch) { x = tx = clampN(fx * W, R + 6, W - R - 6); } else { x = tx = clampN(fx * W, R + 6, W - R - 6); y = ty = clampN(fy * H, R + 8, H - R - 8); }
+      x = tx = clampN(fx * W, 18, W - 18);
+      if (!perch) y = ty = clampN(fy * H, 30, H - 30);
       placeChat(); loco.wake();
     });
-    // まばたき／ねむくなる／メニューの位置が変わった時の追従（止まっている間も気づけるよう軽く見張る）
+    // まばたき／ねむくなる／バーの位置が変わった時の追従（止まっている間も気づけるよう軽く見張る）
     const blinkLoop = () => setTimeout(() => { if (loco.on && !document.hidden) { blinkT = performance.now(); loco.wake(); } blinkLoop(); }, 2600 + Math.random() * 3800);
     blinkLoop();
     setInterval(() => {
