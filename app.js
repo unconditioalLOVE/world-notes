@@ -5,7 +5,7 @@
    * 定数
    * ======================================================= */
   const W = 1000;                       // 投影の基準サイズ（画面サイズに依存しない固定投影）
-  const BUILD = '2026-12-01-v46';
+  const BUILD = '2026-12-02-v48';
   const KEY = 'world-notes-v4';
   const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
   const TAP_DIST = 8;
@@ -783,6 +783,8 @@
       if (!hasVal) { seedInitialStats(); seeded = true; }
       else state.stats.v = 2;
     }
+    // v3：GDP・一人当たりGDPを追加（既存のデータは触らない。国メモには空いている所にだけ入れる）
+    if (ensureStatsV3()) seeded = true;
     saved = migrated ? null : signature();
     if (migrated || seeded) save();
     // 初期データしかない端末は、同期の時に「消える内容」がないものとして扱う
@@ -860,7 +862,7 @@
       c.height = Math.round(sh * dpr);
     });
     [xBelow, xAbove, xTop, offA2, offB2].forEach(c => { c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'medium'; });
-    d3.selectAll('#svg-base, #svg-lines, #svg-guides, #svg-pins').attr('width', sw).attr('height', sh);
+    d3.selectAll('#svg-base, #svg-lines, #svg-guides, #svg-pins, #svg-marks').attr('width', sw).attr('height', sh);
   }
 
   function dockSpace() { return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dock-h')) || 90; }
@@ -874,7 +876,7 @@
 
   function clampTf() {
     const t = state.transform;
-    t.k = clamp(t.k, state.k0 * 0.8, Math.max(state.k0 * 60, 12));
+    t.k = clamp(t.k, state.k0 * (state.mapLow ? 0.3 : 0.8), Math.max(state.k0 * 60, 12));
     const m = 70;
     t.x = clamp(t.x, m - W * t.k, sw - m);
     t.y = clamp(t.y, m - W * t.k, sh - m);
@@ -887,7 +889,7 @@
 
   function zoomBy(sx, sy, f) {
     const t = state.transform;
-    const nk = clamp(t.k * f, state.k0 * 0.8, Math.max(state.k0 * 60, 12));
+    const nk = clamp(t.k * f, state.k0 * (state.mapLow ? 0.3 : 0.8), Math.max(state.k0 * 60, 12));
     t.x = sx - (sx - t.x) * (nk / t.k);
     t.y = sy - (sy - t.y) * (nk / t.k);
     t.k = nk;
@@ -920,6 +922,7 @@
     svgGuides.select('.world').attr('transform', t);
     applyPatScale(false);
     positionPins();
+    positionMarks();
     positionNotes();
     positionEditor();
     redraw();
@@ -2258,7 +2261,7 @@
   }, { passive: false });
 
   function handleTap(sx, sy) {
-    if (st.quizPlaying) return;       // 出題中は地図の移動・拡大だけ
+    if (st.quizPlaying || st.quizMapOn) return;       // 出題中・統計の区分図の表示中は地図の移動・拡大だけ
     if (!(state.edit && state.tool === 'draw')) {       // 小さなメモのボタンは常にタップで開ける
       const nh = noteAt(sx, sy);
       if (nh) { openNote(nh.layer, nh.n); return; }
@@ -2403,6 +2406,7 @@
       try { pqClear(); } catch (_) { /* noop */ }
       $('quiz-float')?.classList.add('hidden');
     }
+    if (name !== 'stats') { try { if (!(st && st.quizPlaying)) clearQuizMapMode(); } catch (_) { /* noop */ } }   // 統計の区分図は統計パネルを離れたら戻す
     state.panel = name;
     ['layer', 'pin', 'country', 'note', 'sync', 'stats', 'quiz'].forEach(n => {
       const el = $(n + '-panel');
@@ -3627,7 +3631,8 @@
     { id: 'import', name: '輸入量' },
     { id: 'consumption', name: '消費量', extra: true },      // extra：データがある時だけタブに出す
     { id: 'reserves', name: '埋蔵量', extra: true },
-    { id: 'heads', name: '飼育頭数', extra: true }
+    { id: 'heads', name: '飼育頭数', extra: true },
+    { id: 'ranking', name: 'ランキング', extra: true }     // GDPなど、生産・貿易に分けられない順位
   ];
   // 階級区分図の配色（カテゴリごとに独立。第1階級＝最も淡い → 第5階級＝最も濃い）。ここだけで管理する
   const STAT_PALETTES = {
@@ -3759,9 +3764,36 @@
     put('S_cement', 'production', '百万トン', '2022', 'USGS',
       [['CHN', '2100'], ['IND', '370'], ['VNM', '100'], ['USA', '95'], ['TUR', '85']]);
 
-    state.stats = { v: 2, items: Object.fromEntries(items.map(i => [i.id, i])), data };
+    state.stats = { v: 3, items: Object.fromEntries(items.map(i => [i.id, i])), data };
+    addGdpStats();
     // 初期データは国メモの空いている所にだけ入れる（手入力したランキングは書き換えない）
     syncStatsToCountryRankings(true);
+  }
+
+  // GDP・一人当たりGDP（IMF World Economic Outlook 2026年10月版、2025年の名目値）。
+  // 1〜10位は世界統計・国メモに、11位以降は地図の相対階級用（tail）に入れる。一人当たりGDPはマカオ・香港を除く
+  function ensureStatsV3() {
+    if ((state.stats.v || 0) >= 3) return false;
+    addGdpStats();
+    ['S_gdp', 'S_gdppc'].forEach(id => syncOneStatToCountry(id, 'ranking', true));
+    state.stats.v = 3;
+    return true;
+  }
+  function addGdpStats() {
+    const mk = (id, name, unit, source, list) => {
+      const all = list.map((r, i) => ({ countryKey: r[0], value: String(r[1]), rank: i + 1 }));
+      state.stats.items[id] = { id, name, field: 'other' };
+      state.stats.data[id] = { ranking: { unit, year: '2025', source, ranks: all.slice(0, 10), tail: all.slice(10) } };
+    };
+    const has = id => !!state.stats.items[id];
+    if (!has('S_gdp')) mk('S_gdp', 'GDP', '億ドル（名目）', 'IMF WEO 2026年10月',
+      [['USA', 308600], ['CHN', 196300], ['DEU', 51200], ['JPN', 44500], ['GBR', 40100], ['IND', 39100], ['FRA', 33800], ['RUS', 25700], ['ITA', 25500], ['CAN', 23200],
+       ['BRA', 22800], ['ESP', 19100], ['KOR', 18800], ['AUS', 18400], ['MEX', 18400], ['TUR', 16000], ['IDN', 14500], ['NLD', 13200], ['SAU', 12700], ['CHE', 10600],
+       ['POL', 10400], ['TWN', 9206], ['BEL', 7251], ['ARG', 6836], ['IRL', 6804], ['SWE', 6765], ['ISR', 6166], ['ARE', 6144], ['SGP', 6039], ['AUT', 5801]]);
+    if (!has('S_gdppc')) mk('S_gdppc', '一人当たりGDP', 'ドル（名目）', 'IMF WEO 2026年10月（マカオ・香港を除く）',
+      [['LIE', 218978], ['LUX', 148247], ['IRL', 123789], ['CHE', 117191], ['SGP', 99365], ['ISL', 98783], ['NOR', 94360], ['USA', 90267], ['DNK', 78587], ['NLD', 73264],
+       ['QAT', 67894], ['AUS', 66379], ['SMR', 65621], ['SWE', 63368], ['AUT', 63180], ['DEU', 61255], ['BEL', 61014], ['ISR', 60899], ['GBR', 57741], ['FIN', 56753],
+       ['CAN', 55796], ['ARE', 54151], ['AND', 50425], ['FRA', 49129], ['NZL', 48749], ['MLT', 48505], ['ITA', 43270], ['CYP', 41916]]);
   }
 
   // 保存データ・受け取ったデータの形をそろえる
@@ -3826,6 +3858,9 @@
     if ((st.view === 'detail') && !state.stats.items[st.itemId]) { st.view = 'list'; st.itemId = null; }
     ['list', 'detail', 'form', 'ai'].forEach(v => $('stats-' + v + '-view').classList.toggle('hidden', st.view !== v));
     $('stats-field-bar').classList.toggle('hidden', st.view !== 'list');
+    // 詳細（と、そこから開いた入力画面）の間だけ地図を区分図にする
+    const mapView = st.view === 'detail' || (st.view === 'form' && st.form && st.form.back === 'detail');
+    if (!mapView && !st.quizPlaying) clearQuizMapMode();
     if (st.view === 'list') renderStatsList();
     else if (st.view === 'detail') renderStatDetail();
     else if (st.view === 'form') renderStatForm();
@@ -3856,6 +3891,8 @@
 
   function openStatDetail(id) {
     st.itemId = id; st.view = 'detail'; st.form = null;
+    const first = STAT_METRICS.find(m => statBlock(id, m.id));          // データのある指標から開く（編集中も）
+    if (first) st.metric = first.id;
     renderStats();
     $('stats-body').scrollTop = 0;
   }
@@ -3875,31 +3912,44 @@
   }
 
   function renderStatRanks() {
-    const root = $('stats-rank-list'), meta = $('stats-meta');
-    root.innerHTML = ''; meta.innerHTML = '';
+    const root = $('stats-rank-list'), meta = $('stats-meta'), legend = $('stats-legend');
+    root.innerHTML = ''; meta.innerHTML = ''; legend.innerHTML = '';
+    legend.classList.add('hidden');
     const block = statBlock(st.itemId, st.metric);
     if (!block || !block.ranks.length) {
+      clearQuizMapMode();
       root.append(h('p', { class: 'rk-empty' }, 'この指標のデータはまだありません。'));
       return;
     }
     [['統計年', block.year], ['出典', block.source]].forEach(([label, text]) => {
       if (text) meta.append(h('div', { class: 'rk-meta' }, h('span', {}, label), h('em', {}, text)));
     });
-    [...block.ranks].sort((a, b) => (a.rank || 999) - (b.rank || 999)).forEach(r => {
-      // 国メモの世界ランキングと同じカード（1〜3位は色と枠で区別）
-      const rankEl = h('div', { class: 'rk-rank' + (r.rank && r.rank <= 3 ? ' r' + r.rank : '') + (r.rank ? '' : ' none') },
-        h('small', {}, r.rank ? '世界' : '順位'),
-        h('div', { class: 'rk-pos' }, h('b', { class: r.rank > 99 ? 'long' : '' }, r.rank ? String(r.rank) : '—'), r.rank ? h('span', {}, '位') : null));
-      const card = h('article', { class: 'rk-card', 'data-key': r.countryKey },
-        h('div', { class: 'rk-main' }, rankEl,
-          h('div', { class: 'rk-info' },
-            h('h4', {}, countryNameByKey(r.countryKey)),
-            h('div', { class: 'rk-value' }, h('b', {}, r.value ? rkNumText(r.value) : '—'), block.unit ? h('span', {}, block.unit) : null))));
-      if (state.edit) card.append(h('div', { class: 'rk-actions' },
+    // 地図は区分図（クイズの地図形式と同じ相対5階級）。表の国名の横に同じ色を付ける
+    const field = state.stats.items[st.itemId].field;
+    const cls = applyStatsMap(block, field);
+    if (cls) {
+      const pal = [...statPalette(field)].reverse();
+      legend.append(h('span', {}, '多い'), ...pal.map(c => h('i', { style: 'background:' + c })), h('span', {}, '少ない'));
+      legend.classList.remove('hidden');
+    }
+    // 表（クイズの表形式と同じ並び）
+    const edit = state.edit;
+    const sorted = [...block.ranks].sort((a, b) => (a.rank || 999) - (b.rank || 999));
+    const tbody = h('tbody', {});
+    sorted.forEach(r => {
+      const col = cls && cls.colorOf(r.countryKey);
+      const tr = h('tr', { 'data-key': r.countryKey },
+        h('td', { class: 'qt-rank' }, r.rank ? String(r.rank) : '—'),
+        h('td', { class: 'qt-name' }, col ? h('i', { class: 'qt-sw', style: 'background:' + col }) : null, countryNameByKey(r.countryKey)),
+        h('td', { class: 'qt-val' }, r.value ? rkNumText(r.value) : '—', block.unit ? h('small', {}, ' ' + block.unit) : null));
+      if (edit) tr.append(h('td', { class: 'qt-act' },
         statButton('編集', () => openStatForm({ type: 'rank', key: r.countryKey })),
         statButton('削除', () => deleteStatRank(r.countryKey), ' danger')));
-      root.append(card);
+      tbody.append(tr);
     });
+    root.append(h('table', { class: 'quiz-table st-table' },
+      h('thead', {}, h('tr', {}, h('th', {}, '順位'), h('th', {}, '国'), h('th', {}, '数値'), edit ? h('th', {}) : null)),
+      tbody));
   }
 
   /* ---------- 統計の追加・編集（国メモのランキングと同じ入力欄） ---------- */
@@ -4675,7 +4725,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     sorted.forEach(r => {
       const rank = (r.rank != null) ? String(r.rank) : '—';
       const cname = countryNameByKey(r.countryKey);
-      const val = [r.value, q.block.unit].filter(Boolean).join(' ');
+      const val = [r.value ? rkNumText(String(r.value)) : '', q.block.unit].filter(Boolean).join(' ');
       rows += `<tr><td>${esc(rank)}</td><td>${esc(cname)}</td><td>${esc(val)}</td></tr>`;
     });
     const meta = [q.block.year && `${q.block.year}年`, q.block.source && `出典: ${q.block.source}`].filter(Boolean).join(' ／ ');
@@ -4699,8 +4749,41 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     return m ? parseFloat(m[0]) : NaN;
   }
 
-  // クイズ地図：順位ベースの相対階級（5段階）。色は上位→下位
+  // 区分図（クイズの地図形式と世界統計の詳細で共通）：順位ベースの相対階級（5段階）。色は上位→下位
   // 配色はカテゴリ別（STAT_PALETTES）。階級の計算方法は従来どおり
+  const CHORO_NO_DATA = '#ffffff';
+  function buildChoropleth(ranks, field) {
+    const COLORS = [...statPalette(field)].reverse(); // 最大（第5階級・最濃）→最小（第1階級・最淡）
+    // 全登録国の数値を集める（5件制限なし）
+    const valueByKey = {};
+    const nums = [];
+    (ranks || []).forEach(r => {
+      if (!r || !r.countryKey) return;
+      const n = parseStatValue(r.value);
+      if (isFinite(n)) { valueByKey[r.countryKey] = n; nums.push(n); }
+      else valueByKey[r.countryKey] = null;      // 数値なしでも登録国としてマーク（最浅クラス）
+    });
+    // 順位ベースの相対5階級：値の大きい順に並べ、件数を5等分（30か国なら6か国ずつ）。
+    // 1位だけが突出していても他の国が全部最薄色にならない。同じ値は同じ階級にする。
+    const total = nums.length;
+    const classIndex = n => {
+      if (!isFinite(n) || total === 0) return COLORS.length - 1;
+      const higher = nums.filter(x => x > n).length;           // 自分より大きい値の数 = 順位-1（同値は同順位）
+      return Math.min(COLORS.length - 1, Math.floor(higher * COLORS.length / total));
+    };
+    const has = key => Object.prototype.hasOwnProperty.call(valueByKey, key);
+    const colorOf = key => {
+      if (!has(key)) return null;
+      const n = valueByKey[key];
+      return (n == null || !isFinite(n)) ? COLORS[COLORS.length - 1] : COLORS[classIndex(n)];
+    };
+    // 1〜3位の国（順位の数字があればその順、なければ並び順）。それ以外には番号を付けない
+    const top3 = [...(ranks || [])].filter(r => r && r.countryKey)
+      .map((r, i) => ({ key: r.countryKey, o: r.rank || 1000 + i }))
+      .sort((x, y) => x.o - y.o).slice(0, 3).map((r, i) => ({ key: r.key, n: i + 1 }));
+    return { has, colorOf, top3 };
+  }
+
   function applyQuizMapMode(ranks, field) {
     st.quizMapOn = true;
     document.getElementById('app')?.classList.add('quiz-map-mode');
@@ -4714,53 +4797,84 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       const guides = document.getElementById('svg-guides');
       if (guides) guides.style.display = 'none';
 
-      const COLORS = [...statPalette(field)].reverse(); // 最大（第5階級・最濃）→最小（第1階級・最淡）
-      const NO_DATA = '#ffffff';
-
-      // 全登録国の数値を集める（5件制限なし）
-      const valueByKey = {};
-      const nums = [];
-      (ranks || []).forEach(r => {
-        if (!r || !r.countryKey) return;
-        const n = parseStatValue(r.value);
-        if (isFinite(n)) {
-          valueByKey[r.countryKey] = n;
-          nums.push(n);
-        } else {
-          // 数値なしでも登録国としてマーク（最浅クラス）
-          valueByKey[r.countryKey] = null;
-        }
-      });
-
-      // 順位ベースの相対5階級：値の大きい順に並べ、件数を5等分（30か国なら6か国ずつ）。
-      // 1位だけが突出していても他の国が全部最薄色にならない。同じ値は同じ階級にする。
-      const total = nums.length;
-      const classIndex = (n) => {
-        if (!isFinite(n) || total === 0) return COLORS.length - 1;
-        const higher = nums.filter(x => x > n).length;           // 自分より大きい値の数 = 順位-1（同値は同順位）
-        return Math.min(COLORS.length - 1, Math.floor(higher * COLORS.length / total));
-      };
-
+      const ch = buildChoropleth(ranks, field);
       svgBase.selectAll('path.country')
-        .classed('quiz-rank', d => !!(d && Object.prototype.hasOwnProperty.call(valueByKey, d._key)))
-        .style('fill', d => {
-          if (!d) return NO_DATA;
-          if (!Object.prototype.hasOwnProperty.call(valueByKey, d._key)) return NO_DATA;
-          const n = valueByKey[d._key];
-          if (n == null || !isFinite(n)) return COLORS[COLORS.length - 1];
-          return COLORS[classIndex(n)];
-        });
+        .classed('quiz-rank', d => !!(d && ch.has(d._key)))
+        .style('fill', d => (d && ch.colorOf(d._key)) || CHORO_NO_DATA);
+      renderMarks(ch.top3);
+      return ch;
     } catch (e) {
       console.warn('applyQuizMapMode', e);
+      return null;
     }
   }
+
+  /* ---------- 1〜3位の国に ①②③ を重ねる（それ以外の国には番号を付けない） ---------- */
+  // 国の中心：いちばん大きい陸地の重心（アメリカならアラスカではなく本土）
+  function labelPoint(f) {
+    if (f._lab) return f._lab;
+    let best = null;
+    const g = f.geometry;
+    if (g && g.type === 'MultiPolygon') {
+      let ba = -1;
+      g.coordinates.forEach(c => { const poly = { type: 'Polygon', coordinates: c }; const a = d3.geoArea(poly); if (a > ba) { ba = a; best = poly; } });
+    }
+    const c = pathGen.centroid(best || f);
+    f._lab = (c && isFinite(c[0]) && isFinite(c[1])) ? c : null;
+    return f._lab;
+  }
+  function renderMarks(list) {
+    const root = d3.select('#svg-marks');
+    if (root.empty()) return;
+    root.selectAll('*').remove();
+    st.marks = [];
+    (list || []).forEach(m => {
+      const f = byKey.get(m.key), pt = f && labelPoint(f);
+      if (pt) st.marks.push({ n: m.n, pt });
+    });
+    const gs = root.selectAll('g.rmark').data(st.marks).enter().append('g').attr('class', d => 'rmark r' + d.n);
+    gs.append('circle').attr('r', 11);
+    gs.append('text').attr('y', 0.5).text(d => String(d.n));
+    positionMarks();
+  }
+  function positionMarks() {
+    const root = d3.select('#svg-marks');
+    if (root.empty() || !st.marks || !st.marks.length) return;
+    const { x, y, k } = state.transform;
+    root.selectAll('g.rmark').attr('transform', d => `translate(${(x + d.pt[0] * k).toFixed(1)},${(y + d.pt[1] * k).toFixed(1)})`);
+  }
+
+  // 世界統計の詳細：地図を区分図にして、パネルに隠れない位置へ全体を収める
+  function applyStatsMap(block, field) {
+    const first = !st.quizMapOn;
+    if (first) st.savedTf = { ...state.transform };
+    const ch = applyQuizMapMode((block.ranks || []).concat(Array.isArray(block.tail) ? block.tail : []), field);
+    $('app')?.classList.add('stats-map');
+    if (first) requestAnimationFrame(() => requestAnimationFrame(fitStatsMap));
+    return ch;
+  }
+  function fitStatsMap() {
+    if (!st.quizMapOn || state.panel !== 'stats') return;
+    const p = $('stats-panel'), c = container.getBoundingClientRect(), r = p.getBoundingClientRect();
+    let aw = sw, ah = sh;
+    if (r.width >= c.width - 2) ah = Math.max(140, r.top - c.top);      // スマホ：パネルは下から出る
+    else aw = Math.max(200, r.left - c.left);                           // PC：パネルは右から出る
+    const yN = projection([0, 78])[1], yS = projection([0, -56])[1];
+    const k = Math.min(aw / W, (ah - 24) / (yS - yN));
+    state.mapLow = true;
+    state.transform = { k, x: (aw - W * k) / 2, y: ah / 2 - k * (yN + yS) / 2 };
+    applyTf();
+  }
+
   function clearQuizMapMode() {
     const app = document.getElementById('app');
     const was = st.quizMapOn || (app && app.classList.contains('quiz-map-mode'));
     st.quizMapOn = false;
-    if (app) app.classList.remove('quiz-map-mode');
+    if (app) { app.classList.remove('quiz-map-mode'); app.classList.remove('stats-map'); }
     if (!was) return;
     try {
+      d3.select('#svg-marks').selectAll('*').remove();
+      st.marks = [];
       svgPins.style('display', null);
       [cBelow, cAbove, cTop].forEach(c => { if (c) c.style.display = ''; });
       const guides = document.getElementById('svg-guides');
@@ -4772,6 +4886,12 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       svgBase.selectAll('path.country')
         .classed('quiz-rank', false)
         .style('fill', null);
+      if (state.mapLow) {                      // 統計で縮めていた表示を元に戻す
+        state.mapLow = false;
+        if (st.savedTf) state.transform = st.savedTf;
+        st.savedTf = null;
+        applyTf();
+      }
       if (typeof renderFills === 'function') renderFills();
       if (typeof renderPins === 'function') renderPins();
       if (typeof renderNotes === 'function') renderNotes();
@@ -6304,7 +6424,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       if (typeof invalidateStrokeCache === 'function') invalidateStrokeCache();
       applyAllData(d);
       // 世界統計の情報がない古い保存内容なら、今の内容を残す
-      if (d.stats !== undefined) state.stats = cleanStats(d.stats);
+      if (d.stats !== undefined) { state.stats = cleanStats(d.stats); ensureStatsV3(); }
       if (Array.isArray(d.quizReview)) state.quizReview = d.quizReview.filter(x => typeof x === 'string');
       saved = signature();
       lsSet(RANK_KEY, JSON.stringify(state.rankings));
@@ -6669,11 +6789,12 @@ JSONのみで回答してください（説明文・コードブロックは禁�
   async function locoSend(text) {
     text = String(text || '').trim();
     if (!text || locoBusy) return;
-    locoBusy = true;
+    locoBusy = true; loco.busy = true; loco.touch?.();
     locoAdd('me', text);
     try {
       const r = await locoAsk(text);
       if (r.reply) locoAdd('bot', r.reply);
+      loco.setExpr?.('happy', 1600);
       if (r.ops && r.ops.length) {
         const { results, act } = locoRun(r.ops);
         results.forEach((x, i) => locoAdd(x.ok ? 'act' : 'err', x.msg, x.ok && i === results.findIndex(y => y.ok) ? act : null));
@@ -6681,19 +6802,27 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       }
     } catch (e) {
       locoAdd('err', 'うまくいきませんでした：' + ((e && e.message) || e));
-    } finally { locoBusy = false; }
+      loco.setExpr?.('surprise', 1800);
+    } finally { locoBusy = false; loco.busy = false; loco.wake(); }
   }
   function locoOpenChat() {
     const el = $('loco-chat'); if (!el) return;
     loco.chatOpen = true; el.classList.remove('hidden');
+    loco.touch?.();
     loco.placeChat();
     if (!loco.log.length) { loco.log.push(1); locoAdd('bot', 'こんにちは、ロコです。地理のことや、地図のピンのことを聞いたり頼んだりできます。\n（AIにはまだつながっていません）'); }
     locoSyncUndoBtn();
     const inp = $('loco-input'); if (inp && window.innerWidth >= 700) inp.focus();
   }
-  function locoCloseChat() { loco.chatOpen = false; $('loco-chat')?.classList.add('hidden'); }
+  function locoCloseChat() {
+    const was = loco.chatOpen;
+    loco.chatOpen = false; $('loco-chat')?.classList.add('hidden');
+    if (was) { loco.placeChat?.(); loco.setExpr?.('happy', 1200); }
+  }
 
-  /* ---------- 玉（磁石で端に吸着） ---------- */
+  /* ---------- LOCO：下部メニュー（編集・ピン・国メモ…）の上にちょこんと乗るキャラクター ---------- */
+  // 丸い体・縦長の目・輪っか・星。メニューの上端に乗り、ドラッグで外せる（外すと浮いて影が出る）。
+  // パネルが開いている時は、その上端に乗る。表情：通常・うれしい・びっくり・考え中（?）・ねむい・読書（会話中）
   function locoStart() {
     if (loco.started) return;
     const cv = $('loco-canvas'), hit = $('loco-hit'), chat = $('loco-chat');
@@ -6701,11 +6830,29 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     loco.started = true;
     const g = cv.getContext('2d');
     let W = innerWidth, H = innerHeight, dpr = 1;
-    const SNAP = 85, DETACH = 120;
-    let x = 44, y = H * 0.55, r = 26, vx = 0, vy = 0, vr = 0, tx = x, ty = y, side = 0, mem = 0, vm = 0, edgeY = y;
-    let down = false, px = 0, py = 0, ox = 0, oy = 0, last = 0, travel = 0, t0 = 0, stuckAtDown = false, justSnapped = false, drawSide = 1;
+    const R = 25, D = 2 * R, PEEK = .64, SNAP = 70, DETACH = 125;
+    const INK = '#23252f', STAR = '#5f6380';
+    let x = 60, y = H, vx = 0, vy = 0, tx = x, ty = y, perch = 1;
+    let by = H, bl = 0, br = W, show = PEEK, vs = 0, bar = { top: H, l: 0, r: W };
+    let down = false, px = 0, py = 0, ox = 0, oy = 0, last = 0, travel = 0, t0 = 0, dragT = 0;
     let raf = 0, idle = 0, err = 1;
+    let expr = 'normal', exprT = 0, lastAct = performance.now(), blinkT = -1e9, drawnExpr = '', hitSig = '', chatSig = '';
     const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
+
+    // 乗る場所：いちばん上に出ている「下のバー／下から出るパネル」の上端
+    function probeBar() {
+      let best = null;
+      document.querySelectorAll('#toolbar, #bar-edit, #bar-draw, #quiz-float, #pq-float, .panel').forEach(el => {
+        const cs = getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden') return;
+        const r = el.getBoundingClientRect();
+        if (r.width < 60 || r.height < 20 || r.bottom < H * .4 || r.top >= H) return;
+        if (el.classList.contains('panel') && r.width < W - 4) return;      // PCの右側パネルには乗らない
+        if (!best || r.top < best.top) best = { top: r.top, l: r.left, r: r.right };
+      });
+      return best || { top: H, l: 0, r: W };
+    }
+    const perchLo = () => bl + R + 14, perchHi = () => br - R - 14;
 
     function fit() {
       W = window.innerWidth; H = window.innerHeight; dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -6713,70 +6860,144 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
     function restore() {
+      bar = probeBar(); by = bar.top; bl = bar.l; br = bar.r;
       let p = null;
       try { p = JSON.parse(lsGet(LOCO_POS, 'null')); } catch { p = null; }
-      if (p && Number.isFinite(p.y)) {
-        y = clampN(p.y * H, 32, H - 32); ty = y; edgeY = y;
-        if (p.side) { side = p.side < 0 ? -1 : 1; x = tx = side < 0 ? 0 : W; r = 13; mem = 1; drawSide = side; }
-        else { x = tx = clampN((Number.isFinite(p.x) ? p.x : 0.1) * W, 26, W - 26); }
-      } else { x = tx = 44; y = ty = edgeY = H * 0.55; }
+      if (p && p.v === 2 && !p.perch && Number.isFinite(p.x) && Number.isFinite(p.y)) {
+        perch = 0; x = tx = clampN(p.x * W, R + 6, W - R - 6); y = ty = clampN(p.y * H, R + 8, H - R - 8);
+      } else {
+        perch = 1;
+        const fx = p && p.v === 2 && Number.isFinite(p.x) ? p.x * W : bl + (br - bl) * .22;
+        x = tx = perchHi() > perchLo() ? clampN(fx, perchLo(), perchHi()) : (bl + br) / 2;
+        show = PEEK; vs = 0; y = ty = by - show * D + R;
+      }
+      vx = vy = 0;
     }
-    function savePos() { try { localStorage.setItem(LOCO_POS, JSON.stringify({ side, x: clampN(tx, 26, W - 26) / W, y: clampN(ty, 32, H - 32) / H })); } catch (_) { /* noop */ } }
+    function savePos() { try { localStorage.setItem(LOCO_POS, JSON.stringify({ v: 2, perch, x: clampN(perch ? x : tx, 0, W) / W, y: clampN(perch ? y : ty, 0, H) / H })); } catch (_) { /* noop */ } }
 
-    function checkSnap() {
-      if (side) { if ((side < 0 ? tx : W - tx) > DETACH) side = 0; }
-      else if (tx <= SNAP) { side = -1; justSnapped = true; }
-      else if (tx >= W - SNAP) { side = 1; justSnapped = true; }
+    function checkPerch() {
+      const inX = tx > bar.l - 30 && tx < bar.r + 30;
+      if (perch) { if (ty < bar.top - DETACH || !inX) perch = 0; }
+      else if (ty > bar.top - SNAP && inX) { perch = 1; vy = Math.min(vy, 0); }
     }
+    function exprNow() {
+      const now = performance.now();
+      if (exprT && now > exprT) { expr = 'normal'; exprT = 0; }
+      if (down && !perch && now - dragT < 900) return 'surprise';
+      if (expr !== 'normal') return expr;
+      if (loco.busy) return 'think';
+      if (loco.chatOpen) return 'read';
+      if (now - lastAct > 40000) return 'sleepy';
+      return 'normal';
+    }
+
     function update(dt) {
-      if (down) checkSnap();
-      const dist = side < 0 ? tx : W - tx;
-      const stretch = side && down ? clampN((dist - SNAP) / (DETACH - SNAP), 0, 1) : 0;
-      const goalX = side ? (side < 0 ? 0 : W) - side * 15 * stretch * stretch : clampN(tx, 18, W - 18);
-      const goalR = side ? 13 + 3 * stretch * stretch : 26;
-      const goalY = clampN(ty, 30, H - 30);
-      const k = side ? 1600 : 430;
-      if (justSnapped) { vx = 0; justSnapped = false; }
-      vx += (k * (goalX - x) - 2 * Math.sqrt(k) * .85 * vx) * dt;
-      vy += (440 * (goalY - y) - 38 * vy) * dt;
-      vr += (950 * (goalR - r) - 54 * vr) * dt;
-      x += vx * dt; y += vy * dt; r += vr * dt;
-      const want = side ? 1 + .16 * stretch : 0;
-      vm += (480 * (want - mem) - 37 * vm) * dt;
-      mem = clampN(mem + vm * dt, 0, 1.16);
-      if (side) edgeY += (y - edgeY) * Math.min(1, dt * 35);
-      err = Math.abs(goalX - x) + Math.abs(goalY - y) + Math.abs(goalR - r) + Math.abs(want - mem) * 10 + (side ? Math.abs(y - edgeY) : 0)
-        + Math.abs(vx) + Math.abs(vy) + Math.abs(vr) + Math.abs(vm) * 10;
+      bar = probeBar();
+      by += (bar.top - by) * Math.min(1, dt * 16); bl = bar.l; br = bar.r;
+      if (down) checkPerch();
+      let goalX, goalY, gs = PEEK;
+      if (perch) {
+        goalX = perchHi() > perchLo() ? clampN(tx, perchLo(), perchHi()) : (bl + br) / 2;
+        gs = loco.chatOpen ? 1 : PEEK;                           // 会話中はメニューの上にまるごと出てくる
+        vs += (380 * (gs - show) - 2 * Math.sqrt(380) * .7 * vs) * dt; show += vs * dt;
+        goalY = by - show * D + R;
+      } else {
+        goalX = clampN(tx, R + 6, W - R - 6); goalY = clampN(ty, R + 8, H - R - 8);
+        show = PEEK; vs = 0;
+      }
+      const ky = perch ? 520 : 440;
+      vx += (430 * (goalX - x) - 2 * Math.sqrt(430) * .8 * vx) * dt;
+      vy += (ky * (goalY - y) - 2 * Math.sqrt(ky) * .8 * vy) * dt;
+      x += vx * dt; y += vy * dt;
+      err = Math.abs(goalX - x) + Math.abs(goalY - y) + Math.abs(gs - show) * 20 + Math.abs(bar.top - by)
+        + Math.abs(vx) + Math.abs(vy) + Math.abs(vs) * 20;
     }
+
+    const star = (cx, cy, s) => {
+      g.beginPath(); g.moveTo(cx, cy - s);
+      g.quadraticCurveTo(cx + s * .13, cy - s * .13, cx + s, cy);
+      g.quadraticCurveTo(cx + s * .13, cy + s * .13, cx, cy + s);
+      g.quadraticCurveTo(cx - s * .13, cy + s * .13, cx - s, cy);
+      g.quadraticCurveTo(cx - s * .13, cy - s * .13, cx, cy - s);
+      g.closePath(); g.fillStyle = STAR; g.fill();
+    };
     function draw() {
       g.clearRect(0, 0, W, H);
-      if (side) drawSide = side;
-      if (mem > .012) {
-        const a = drawSide < 0 ? 0 : W, s = -drawSide, yy = edgeY, length = 43 + 42 * mem, amp = 4 + 17 * mem;
-        g.beginPath();
-        g.moveTo(a, yy - length);
-        g.bezierCurveTo(a, yy - length * .38, a + s * amp, yy - length * .25, a + s * amp, yy);
-        g.bezierCurveTo(a + s * amp, yy + length * .25, a, yy + length * .38, a, yy + length);
-        g.closePath();
-        const m = g.createLinearGradient(a, 0, a + s * amp, 0);
-        m.addColorStop(0, 'rgba(43,42,44,.95)'); m.addColorStop(1, 'rgba(31,30,32,.9)');
-        g.fillStyle = m; g.globalAlpha = Math.min(1, mem * 1.5); g.fill(); g.globalAlpha = 1;
+      const now = performance.now(), e = exprNow(); drawnExpr = e;
+      g.save();
+      if (perch) { g.beginPath(); g.rect(0, 0, W, by + 1); g.clip(); }       // メニューの後ろから顔を出す
+      else {                                                                  // 浮いている時は影
+        g.beginPath(); g.ellipse(x, y + R * 1.34, R * .95, R * .15, 0, 0, Math.PI * 2);
+        g.fillStyle = 'rgba(110,116,142,.28)'; g.fill();
       }
-      g.save(); g.translate(x, y);
-      const rr = Math.max(3, r);
-      g.beginPath(); g.arc(0, 0, rr, 0, Math.PI * 2); g.clip();
-      const base = g.createLinearGradient(-rr * .4, -rr, rr * .35, rr);
-      base.addColorStop(0, '#ffb0b1'); base.addColorStop(.31, '#fac4db'); base.addColorStop(.58, '#ff7385'); base.addColorStop(1, '#ffad79');
-      g.fillStyle = base; g.fillRect(-rr, -rr, 2 * rr, 2 * rr);
-      const wash = (cx, cy, sz, color) => {
-        const q = g.createRadialGradient(cx * rr, cy * rr, 0, cx * rr, cy * rr, sz * rr);
-        q.addColorStop(0, color); q.addColorStop(1, 'rgba(255,255,255,0)');
-        g.fillStyle = q; g.fillRect(-rr, -rr, 2 * rr, 2 * rr);
-      };
-      wash(.65, -.38, 1.04, 'rgba(171,208,239,.94)'); wash(-.56, -.60, .85, 'rgba(255,220,226,.86)');
-      wash(-.57, .31, 1.05, 'rgba(255,82,111,.78)'); wash(.42, .86, .8, 'rgba(255,190,119,.88)');
+      g.translate(x, y);
+      g.rotate(clampN(vx / 1400, -.22, .22));
+      // 輪っか（後ろ半分 → 体 → 手前半分）
+      const ringW = R * .15, rc = R * .16, rx = R * 1.5, ry = R * .42, rot = -.34;
+      g.lineCap = 'round'; g.lineWidth = ringW;
+      g.strokeStyle = 'rgba(128,134,164,.5)';
+      g.beginPath(); g.ellipse(0, rc, rx, ry, rot, Math.PI, Math.PI * 2); g.stroke();
+      const body = g.createLinearGradient(0, -R, 0, R);
+      body.addColorStop(0, '#ffffff'); body.addColorStop(.62, '#fbfbfe'); body.addColorStop(1, '#e8ebf3');
+      g.beginPath(); g.arc(0, 0, R, 0, Math.PI * 2); g.fillStyle = body; g.fill();
+      g.lineWidth = Math.max(1.9, R * .085); g.strokeStyle = INK; g.stroke();
+      g.lineWidth = ringW; g.strokeStyle = 'rgba(128,134,164,.72)';
+      g.beginPath(); g.ellipse(0, rc, rx, ry, rot, 0, Math.PI); g.stroke();
+      star(R * .98, -R * .98, R * .4);
+      // 目
+      const bp = (now - blinkT) / 160, blink = bp >= 0 && bp < 1 ? Math.max(.06, Math.abs(Math.cos(bp * Math.PI))) : 1;
+      const ey = -R * .04, ex = R * .31;
+      g.strokeStyle = INK; g.lineWidth = R * .13; g.lineCap = 'round';
+      [-1, 1].forEach(sd => {
+        const cx = sd * ex;
+        g.beginPath();
+        if (e === 'happy') g.arc(cx, ey + R * .12, R * .16, Math.PI * 1.1, Math.PI * 1.9);
+        else if (e === 'sleepy') g.arc(cx, ey - R * .02, R * .14, Math.PI * .14, Math.PI * .86);
+        else {
+          const hl = R * .2 * blink, tl = -sd * .1;
+          g.moveTo(cx - Math.sin(tl) * hl, ey - Math.cos(tl) * hl); g.lineTo(cx + Math.sin(tl) * hl, ey + Math.cos(tl) * hl);
+        }
+        g.stroke();
+      });
+      // 飾り（?・!!・zz）
+      g.fillStyle = INK; g.textAlign = 'center'; g.textBaseline = 'middle';
+      if (e === 'think') { g.font = `700 ${R * .9}px system-ui, sans-serif`; g.fillText('?', -R * .15, -R * 1.42); }
+      else if (e === 'surprise') { g.font = `800 ${R * .85}px system-ui, sans-serif`; g.fillText('!!', -R * .1, -R * 1.38); }
+      else if (e === 'sleepy') {
+        g.font = `700 ${R * .5}px system-ui, sans-serif`; g.fillText('Z', -R * .95, -R * 1.18);
+        g.font = `700 ${R * .36}px system-ui, sans-serif`; g.fillText('z', -R * 1.3, -R * .8);
+      }
+      // 本を読む
+      if (e === 'read') {
+        g.beginPath();
+        g.moveTo(-R * .95, R * .42); g.lineTo(0, R * .56); g.lineTo(R * .95, R * .42);
+        g.lineTo(R * 1.0, R * 1.06); g.lineTo(0, R * 1.18); g.lineTo(-R * 1.0, R * 1.06); g.closePath();
+        g.fillStyle = '#2e3040'; g.fill();
+        g.strokeStyle = '#6a6e86'; g.lineWidth = 1.2; g.beginPath(); g.moveTo(0, R * .56); g.lineTo(0, R * 1.18); g.stroke();
+        [-1, 1].forEach(sd => {
+          g.beginPath(); g.arc(sd * R * .82, R * .92, R * .27, 0, Math.PI * 2);
+          g.fillStyle = '#fff'; g.fill(); g.strokeStyle = INK; g.lineWidth = Math.max(1.6, R * .07); g.stroke();
+        });
+      }
+      // 動いている時のスピード線
+      if (!perch && Math.abs(vx) > 140) {
+        const dr = vx > 0 ? -1 : 1;
+        g.strokeStyle = 'rgba(128,134,164,.75)'; g.lineWidth = R * .07;
+        [[-.3, .55], [0, .42], [.3, .3]].forEach(([yy, len]) => {
+          g.beginPath(); g.moveTo(dr * R * 1.35, R * yy + R * .3); g.lineTo(dr * R * (1.35 + len), R * yy + R * .3); g.stroke();
+        });
+      }
       g.restore();
-      hit.style.transform = `translate(${(x - 32).toFixed(1)}px,${(y - 32).toFixed(1)}px)`;
+      // タップできる範囲（乗っている時はメニューのボタンにかぶらないよう、バーより上だけ）
+      const hw = 78, top = perch ? y - R - 14 : y - 39, hh = perch ? Math.max(24, by - top) : 78;
+      const sig = hw + '|' + hh + '|' + (perch ? 1 : 0);
+      if (sig !== hitSig) { hitSig = sig; hit.style.width = hw + 'px'; hit.style.height = hh + 'px'; hit.style.borderRadius = perch ? '39px 39px 0 0' : '50%'; }
+      hit.style.transform = `translate(${(x - hw / 2).toFixed(1)}px,${top.toFixed(1)}px)`;
+    }
+    function placeChat() {
+      chat.classList.toggle('at-right', x > W / 2);
+      const b = perch && loco.chatOpen ? Math.max(10, Math.round(H - (by - D - 18))) + 'px' : '';
+      if (b !== chatSig) { chatSig = b; chat.style.bottom = b; }
     }
     function frame(t) {
       raf = 0;
@@ -6785,46 +7006,57 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       const n = Math.max(1, Math.ceil(dt / .006));
       for (let i = 0; i < n; i++) update(dt / n);
       draw();
-      if (!down && err < .06) idle++; else idle = 0;
+      if (loco.chatOpen) placeChat();
+      const animating = performance.now() - blinkT < 260;
+      if (!down && !animating && err < .06) idle++; else idle = 0;
       if (idle > 12) { last = 0; return; }        // 止まったら描画ループを休ませる
       raf = requestAnimationFrame(frame);
     }
     loco.wake = () => { idle = 0; if (!raf && loco.on) { last = 0; raf = requestAnimationFrame(frame); } };
     loco.sleep = () => { if (raf) cancelAnimationFrame(raf); raf = 0; last = 0; };
-    loco.placeChat = () => chat.classList.toggle('at-right', x > W / 2);
+    loco.placeChat = placeChat;
+    loco.touch = () => { lastAct = performance.now(); loco.wake(); };
+    loco.setExpr = (e, ms) => { expr = e; exprT = ms ? performance.now() + ms : 0; lastAct = performance.now(); loco.wake(); };
 
     hit.addEventListener('pointerdown', e => {
       e.preventDefault(); e.stopPropagation();
-      down = true; stuckAtDown = !!side; t0 = performance.now();
-      px = e.clientX; py = e.clientY; ox = side ? 0 : x - px; oy = y - py; tx = px + ox; ty = py + oy; travel = 0;
+      down = true; t0 = dragT = lastAct = performance.now();
+      px = e.clientX; py = e.clientY; ox = x - px; oy = y - py; tx = x; ty = y; travel = 0;
       try { hit.setPointerCapture(e.pointerId); } catch (_) { /* noop */ }
       loco.wake();
     });
     hit.addEventListener('pointermove', e => {
       if (!down) return;
       travel += Math.hypot(e.clientX - px, e.clientY - py); px = e.clientX; py = e.clientY;
-      tx = clampN(px + ox, -12, W + 12); ty = clampN(py + oy, 32, H - 32);
+      tx = clampN(px + ox, -R, W + R); ty = clampN(py + oy, R + 8, H + R);
       loco.wake();
     });
     function end(e) {
       if (!down) return;
-      checkSnap(); down = false;
-      if (!side) tx = clampN(tx, 26, W - 26);
-      const tap = e.type === 'pointerup' && travel < 8 && performance.now() - t0 < 600 && !stuckAtDown && !side;
+      checkPerch(); down = false;
+      if (!perch) { tx = clampN(tx, R + 6, W - R - 6); ty = clampN(ty, R + 8, H - R - 8); }
+      const tap = e.type === 'pointerup' && travel < 8 && performance.now() - t0 < 600;
       savePos(); loco.wake();
-      if (tap) { if (loco.chatOpen) locoCloseChat(); else locoOpenChat(); }   // 吸着中は何も起きない
+      if (tap) { if (loco.chatOpen) locoCloseChat(); else locoOpenChat(); }
     }
     hit.addEventListener('pointerup', end);
     hit.addEventListener('pointercancel', end);
     hit.addEventListener('lostpointercapture', end);
     hit.addEventListener('contextmenu', e => e.preventDefault());
     window.addEventListener('resize', () => {
-      const ox0 = x / (W || 1), oy0 = y / (H || 1);
+      const fx = x / (W || 1), fy = y / (H || 1);
       fit();
-      y = ty = edgeY = clampN(oy0 * H, 32, H - 32);
-      x = tx = side ? (side < 0 ? 0 : W) : clampN(ox0 * W, 26, W - 26);
-      loco.placeChat(); loco.wake();
+      if (perch) { x = tx = clampN(fx * W, R + 6, W - R - 6); } else { x = tx = clampN(fx * W, R + 6, W - R - 6); y = ty = clampN(fy * H, R + 8, H - R - 8); }
+      placeChat(); loco.wake();
     });
+    // まばたき／ねむくなる／メニューの位置が変わった時の追従（止まっている間も気づけるよう軽く見張る）
+    const blinkLoop = () => setTimeout(() => { if (loco.on && !document.hidden) { blinkT = performance.now(); loco.wake(); } blinkLoop(); }, 2600 + Math.random() * 3800);
+    blinkLoop();
+    setInterval(() => {
+      if (!loco.on || document.hidden) return;
+      const b = probeBar();
+      if (Math.abs(b.top - by) > .5 || Math.abs(b.l - bl) > 1 || Math.abs(b.r - br) > 1 || exprNow() !== drawnExpr) loco.wake();
+    }, 300);
 
     fit(); restore();
     loco.restorePos = () => { fit(); restore(); };
