@@ -5,7 +5,7 @@
    * 定数
    * ======================================================= */
   const W = 1000;                       // 投影の基準サイズ（画面サイズに依存しない固定投影）
-  const BUILD = '2026-12-02-v60';
+  const BUILD = '2026-12-02-v62';
   const KEY = 'world-notes-v4';
   const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
   const TAP_DIST = 8;
@@ -453,7 +453,7 @@
     eraser: 'normal',        // normal | stroke | fill | pin | stamp
     side: 'above',
     landOnly: false,
-    penKind: 'line',          // ペンの種類：line（線）／hachure（ケバ線）／arrow（矢印）
+    penKind: 'line',          // ペンの種類：line（線）／ridge（稜線）／arrow（矢印）
     viewTarget: 'pin',
     color: '#1a1a1a',
     fillColor: FILL_DEFAULT,
@@ -478,7 +478,7 @@
     order: [],               // top-level [{t:'layer'|'folder', id}]
     selectedFolderId: null,
     countries: {},
-    guides: { equator: true, tropics: true, pins: true, latitude: false, longitude: false },
+    guides: { equator: true, tropics: true, pins: true, graticule: false },
     activeLayerId: null,
     selectedPinId: null,
     selectedCountryKey: null,
@@ -658,7 +658,7 @@
   function resetModeRuntime() {
     state.activeLayerId = null; state.selectedFolderId = null;
     state.undo = []; state.redo = []; state.sub = 'pen'; state.eraser = 'normal';
-    state.guides = { equator: true, tropics: true, pins: true, latitude: false, longitude: false };
+    state.guides = { equator: true, tropics: true, pins: true, graticule: false };
     state.showRivers = true; state.showClimate = false;
   }
   function applyAllData(d) {
@@ -834,7 +834,7 @@
     // ランキングの情報がない古い保存内容なら、今のランキングを残す
     if (d.rankings !== undefined) state.rankings = cleanRankings(d.rankings);
     if (d.guides && typeof d.guides === 'object') {
-      state.guides = { equator: d.guides.equator !== false, tropics: d.guides.tropics !== false, pins: d.guides.pins !== false, latitude: d.guides.latitude === true, longitude: d.guides.longitude === true };
+      state.guides = { equator: d.guides.equator !== false, tropics: d.guides.tropics !== false, pins: d.guides.pins !== false, graticule: typeof d.guides.graticule === 'boolean' ? d.guides.graticule : (d.guides.latitude === true || d.guides.longitude === true) };
     }
     state.activeLayerId = state.layers.some(l => l.id === state.activeLayerId) ? state.activeLayerId : state.layers[0].id;
     if (typeof d.showRivers === 'boolean') state.showRivers = d.showRivers;
@@ -1132,8 +1132,8 @@
   function applyGuides() {
     svgGuides.select('.grp-eq').classed('guide-off', !state.guides.equator);
     svgGuides.select('.grp-tr').classed('guide-off', !state.guides.tropics);
-    svgGuides.select('.grp-lat').classed('guide-off', !state.guides.latitude);
-    svgGuides.select('.grp-lon').classed('guide-off', !state.guides.longitude);
+    svgGuides.select('.grp-lat').classed('guide-off', !state.guides.graticule);
+    svgGuides.select('.grp-lon').classed('guide-off', !state.guides.graticule);
     svgPins.select('g.pins').classed('guide-off', !state.guides.pins);
   }
 
@@ -1466,6 +1466,30 @@
     }
     return out;
   }
+  function drawRidge(c, s, m) {
+    const w = Math.max(s.width, 0.0001);
+    const cum = [0];
+    for (let i = 1; i < m.length; i++) cum.push(cum[i-1] + Math.hypot(m[i][0]-m[i-1][0], m[i][1]-m[i-1][1]));
+    const total = cum[cum.length-1];
+    if (!total) return;
+    const step = Math.max(w * 2.8, total / 3000);
+    let j = 1;
+    const at = d => {
+      while (j < m.length-1 && cum[j] < d) j++;
+      const a=m[j-1], b=m[j], len=cum[j]-cum[j-1], t=len ? (d-cum[j-1])/len : 0;
+      return [a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t, len ? -(b[1]-a[1])/len : 0, len ? (b[0]-a[0])/len : 0];
+    };
+    c.save();
+    c.globalAlpha *= .16; c.lineWidth=w*5; c.lineJoin='round'; c.lineCap='round';
+    c.beginPath(); c.moveTo(...m[0]); for(let i=1;i<m.length;i++) c.lineTo(...m[i]); c.stroke();
+    c.restore(); c.save(); c.lineWidth=w*.85; c.lineJoin='round'; c.lineCap='round';
+    c.beginPath(); c.moveTo(...m[0]);
+    for(let d=step,i=0;d<total;d+=step,i++) {
+      const p=at(d), off=(i%2 ? -1 : 1)*w*(.65+.75*(.5+.5*Math.sin(i*2.39)));
+      c.lineTo(p[0]+p[2]*off,p[1]+p[3]*off);
+    }
+    c.lineTo(...m[m.length-1]); c.stroke(); c.restore();
+  }
   function strokeExtras(c, s, m) {
     if (s.kind === 'hachure') {
       let hk = s._hk;
@@ -1501,6 +1525,7 @@
     c.lineJoin = 'round';
     if (s.type === 'eraser') { c.globalCompositeOperation = 'destination-out'; c.strokeStyle = '#000'; }
     else { c.globalCompositeOperation = 'source-over'; c.strokeStyle = s.color || '#1a1a1a'; }
+    if (s.kind === 'ridge' && s.type === 'pen') { drawRidge(c, s, m); return; }
     c.beginPath();
     c.moveTo(m[0][0], m[0][1]);
     for (let i = 1; i < m.length; i++) c.lineTo(m[i][0], m[i][1]);
@@ -1637,6 +1662,7 @@
     target.lineJoin = 'round';
     if (s.type === 'eraser') { target.globalCompositeOperation = 'destination-out'; target.strokeStyle = '#000'; }
     else { target.globalCompositeOperation = 'source-over'; target.strokeStyle = s.color || '#1a1a1a'; }
+    if (s.kind === 'ridge' && s.type === 'pen') { drawRidge(target, s, m); target.restore(); return; }
     target.beginPath();
     target.moveTo(m[0][0], m[0][1]);
     for (let i = 1; i < m.length; i++) target.lineTo(m[i][0], m[i][1]);
@@ -1856,7 +1882,7 @@
     m = simplifyMapPts(m, s.width || 1);
     const stroke = {
       type: s.type, color: s.color, width: +s.width.toFixed(4), above: s.above, land: s.land,
-      ...(s.type === 'pen' && (s.kind === 'hachure' || s.kind === 'arrow') ? { kind: s.kind } : {}),
+      ...(s.type === 'pen' && (s.kind === 'hachure' || s.kind === 'ridge' || s.kind === 'arrow') ? { kind: s.kind } : {}),
       ...(ang != null ? { ang: +ang.toFixed(4), hl: +Math.max(s.width * 6, 12 / state.transform.k).toFixed(4) } : {}),
       pts: m.map(p => { const ll = projection.invert(p); return [round4(ll[0]), round4(ll[1])]; })
     };
@@ -5344,8 +5370,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     { id: 'pins', name: 'ピン' },
     { id: 'equator', name: '赤道' },
     { id: 'tropics', name: '南回帰線と北回帰線' },
-    { id: 'latitude', name: '緯度' },
-    { id: 'longitude', name: '経度' },
+    { id: 'graticule', name: '緯度・経度' },
     { id: 'rivers', name: '河川' },
     { id: 'climate', name: '気候区分' }
   ];
@@ -5520,7 +5545,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     const item = e.target.closest('.layer-item');
     if (!item) return;
     if (item.dataset.sys) {
-      if (e.target.closest('button')) {
+      if (e.target.closest('button') || window.matchMedia('(max-width: 600px)').matches) {
         const sid = item.dataset.sys;
         if (sid === 'rivers') {
           state.showRivers = !state.showRivers;
@@ -6328,7 +6353,13 @@ JSONのみで回答してください（説明文・コードブロックは禁�
    * ======================================================= */
   function bind() {
     $('map-mode-switch').addEventListener('click', e => { const b = e.target.closest('button[data-mode]'); if (b) switchMode(b.dataset.mode); });
-    $('btn-edit').onclick = () => setEdit(!state.edit);
+    $('btn-edit').onclick = () => {
+      const pin = !state.edit && state.panel === 'pin' ? curPin() : null;
+      const country = !state.edit && state.panel === 'country' ? byKey.get(state.selectedCountryKey) : null;
+      setEdit(!state.edit);
+      if (pin) { state.tool = 'pin'; updateUI(); openPin(pin); }
+      else if (country) { state.tool = 'country'; updateUI(); openCountry(country); }
+    };
     const viewTab = target => () => {
       const extra = state.panel === 'stats' || state.panel === 'quiz';
       if (extra) setPanel(null);
@@ -6341,6 +6372,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       const b = e.target.closest('button'); if (!b) return;
       abortGesture(); finalizeText(); closeMemo();
       const t = b.dataset.tool;
+      if (t === 'draw' && state.panel === 'layer') setPanel(null);
       if (t === 'note') { state.tool = 'draw'; state.sub = 'note'; }       // メモ＝落書き内のメモ機能（レイヤーごとに追加）
       else if (t === 'draw' && state.tool === 'draw' && state.sub !== 'note') { state.tool = 'pin'; }
       else { state.tool = t; if (t === 'draw' && state.sub === 'note') state.sub = 'pen'; }
