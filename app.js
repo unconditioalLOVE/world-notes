@@ -7085,8 +7085,8 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     const SNAP = 85, DETACH = 120, R = 25, INK = '#23252f', STAR = '#5f6380';
     let x = 60, y = H * 0.55, r = 13, vx = 0, vy = 0, vr = 0, tx = x, ty = y, perch = 1, mem = 0, vm = 0, edgeX = x;
     let by = H, bl = 0, br = W, bar = { top: H, l: 0, r: W, el: null };
-    let liquidQuietUntil = 0;
-    const GAP = 3, FREE_X = 53, FREE_Y = 49;
+    // 元の液体の最大半幅（43 + 42 * 1.16）を確保する。形状は変えない。
+    const DOCK_MARGIN = 92, FREE_X = 53, FREE_Y = 49;
     let down = false, px = 0, py = 0, ox = 0, oy = 0, last = 0, travel = 0, t0 = 0, stuckAtDown = false, justSnapped = false, dragT = 0;
     let raf = 0, idle = 0, err = 1;
     let expr = 'normal', exprT = 0, lastAct = performance.now(), blinkT = -1e9, drawnExpr = '', hitSig = '';
@@ -7099,24 +7099,25 @@ JSONのみで回答してください（説明文・コードブロックは禁�
         const cs = getComputedStyle(el);
         if (cs.display === 'none' || cs.visibility === 'hidden') return;
         const rc = el.getBoundingClientRect();
-        if (rc.width < 60 || rc.height < 20 || rc.bottom < H * .4 || rc.top >= H) return;
+        if (rc.width < DOCK_MARGIN * 2 || rc.height < 20 || rc.bottom < H * .4 || rc.top >= H) return;
         if (el.classList.contains('panel') && rc.width < W - 4) return;      // PCの右側パネルには粘着しない
         if (!best || rc.top < best.top) best = { top: rc.top, l: Math.max(0, rc.left), r: Math.min(W, rc.right), el };
       });
       return best || { top: H, l: 0, r: W, el: null };
     }
-    const spanLo = () => bl + 26, spanHi = () => br - 26;
+    const spanLo = () => bl + DOCK_MARGIN, spanHi = () => br - DOCK_MARGIN;
     const dockX = v => spanHi() > spanLo() ? clampN(v, spanLo(), spanHi()) : (bl + br) / 2;
     const freeX = v => clampN(v, Math.min(FREE_X, W / 2), Math.max(W - FREE_X, W / 2));
     const freeY = v => clampN(v, Math.min(FREE_Y, H / 2), Math.max(H - FREE_Y, H / 2));
-    const dockY = (radius, stretch = 0) => by - GAP - radius * 1.27 - 15 * stretch * stretch;
+    const dockY = (radius, stretch = 0) => by - radius * .45 - 15 * stretch * stretch;
     function syncBar() {
       const next = probeBar();
       if (next.el !== bar.el || Math.abs(next.top - bar.top) > .25 || Math.abs(next.l - bar.l) > .25 || Math.abs(next.r - bar.r) > .25) {
-        // バー切替中は液体だけを隠す。旧バーから新バーへ液体を引きずらない。
-        liquidQuietUntil = performance.now() + 180;
+        // バーと粘着中のLOCOを同じフレームで移す。液体だけが残らない。
+        const dy = next.top - by;
         bar = next; by = next.top; bl = next.l; br = next.r;
-        if (perch && !down) { x = dockX(x); edgeX = x; vx = 0; }
+        edgeX = dockX(edgeX);
+        if (perch) { x = dockX(x); edgeX = x; y += dy; vy = 0; vx = 0; if (!down) { tx = x; ty = by; } }
       }
     }
 
@@ -7208,25 +7209,20 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       g.clearRect(0, 0, W, H);
       const now = performance.now(), e = exprNow(); drawnExpr = e;
       // 粘着の盛り上がり（従来の磁石と同じ。バーの上端に出る）
-      const liquidFade = clampN((now - liquidQuietUntil) / 150, 0, 1);
-      if (mem > .012 && liquidFade > 0) {
-        const yy = by - GAP, length = 43 + 42 * mem, amp = 4 + 17 * mem, ex0 = dockX(edgeX);
-        // 左右を独立して短くし、端で切断されたような形にしない。
-        const left = Math.max(0, Math.min(length, ex0 - bl - 3));
-        const right = Math.max(0, Math.min(length, br - ex0 - 3));
-        g.save(); g.beginPath(); g.rect(bl, 0, Math.max(0, br - bl), Math.max(0, yy)); g.clip();
+      if (mem > .012) {
+        const yy = by, length = 43 + 42 * mem, amp = 4 + 17 * mem, ex0 = dockX(edgeX);
         g.beginPath();
-        g.moveTo(ex0 - left, yy);
-        g.bezierCurveTo(ex0 - left * .38, yy, ex0 - left * .25, yy - amp, ex0, yy - amp);
-        g.bezierCurveTo(ex0 + right * .25, yy - amp, ex0 + right * .38, yy, ex0 + right, yy);
+        g.moveTo(ex0 - length, yy);
+        g.bezierCurveTo(ex0 - length * .38, yy, ex0 - length * .25, yy - amp, ex0, yy - amp);
+        g.bezierCurveTo(ex0 + length * .25, yy - amp, ex0 + length * .38, yy, ex0 + length, yy);
         g.closePath();
         const m = g.createLinearGradient(0, yy, 0, yy - amp);
         m.addColorStop(0, 'rgba(43,42,44,.95)'); m.addColorStop(1, 'rgba(31,30,32,.9)');
-        g.fillStyle = m; g.globalAlpha = Math.min(1, mem * 1.5) * liquidFade; g.fill(); g.restore();
+        g.fillStyle = m; g.globalAlpha = Math.min(1, mem * 1.5); g.fill(); g.globalAlpha = 1;
       }
       g.save();
       const sc = Math.max(.12, r / R);
-      if (perch) { g.beginPath(); g.rect(0, 0, W, Math.max(0, bar.top - GAP)); g.clip(); }
+      if (perch) { g.beginPath(); g.rect(0, 0, W, Math.max(0, bar.top)); g.clip(); }
       else {                                                                  // 浮いている時は影
         g.beginPath(); g.ellipse(x, y + r * 1.34, r * .95, r * .15, 0, 0, Math.PI * 2);
         g.fillStyle = 'rgba(110,116,142,.28)'; g.fill();
@@ -7286,7 +7282,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       }
       g.restore();
       // タップできる範囲（粘着中はバーのボタンにかぶらないよう、バーより上だけ）
-      const top = Math.max(0, y - 32), hh = perch ? Math.max(0, Math.min(64, bar.top - GAP - top)) : 64;
+      const top = Math.max(0, y - 32), hh = perch ? Math.max(0, Math.min(64, bar.top - top)) : 64;
       const sig = hh + '|' + (perch ? 1 : 0);
       if (sig !== hitSig) { hitSig = sig; hit.style.width = '64px'; hit.style.height = hh + 'px'; hit.style.borderRadius = perch ? '32px 32px 0 0' : '50%'; }
       hit.style.transform = `translate(${(x - 32).toFixed(1)}px,${top.toFixed(1)}px)`;
@@ -7299,7 +7295,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       const n = Math.max(1, Math.ceil(dt / .006));
       for (let i = 0; i < n; i++) update(dt / n);
       draw();
-      const animating = performance.now() - blinkT < 260 || (mem > .012 && performance.now() < liquidQuietUntil + 150);
+      const animating = performance.now() - blinkT < 260;
       if (!down && !animating && err < .06) idle++; else idle = 0;
       if (idle > 12) { last = 0; return; }        // 止まったら描画ループを休ませる
       raf = requestAnimationFrame(frame);
