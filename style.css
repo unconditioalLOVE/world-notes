@@ -1385,14 +1385,14 @@ input[readonly], textarea[readonly] {
 .g-grid-label { font-size: 6px; font-weight: 400; fill: #53616b; opacity: 0.65; pointer-events: none; }
 #mode-hint { display: none !important; }
 
-/* v62: phone-only compact system layer switches */
-@media (max-width: 600px) {
-  #layer-list .layer-item.sys { width: calc((100% - 12px)/3); margin: 0 6px 5px 0; padding: 4px 5px; min-height: 34px; gap: 4px; border: 1px solid #ddd; border-radius: 8px; box-shadow: none; cursor: pointer; }
-  #layer-list .layer-item.sys:nth-child(odd) { margin-right: 6px; }
-  #layer-list .layer-item.sys:nth-child(3n) { margin-right: 0; }
-  #layer-list .layer-item.sys .eye { width: 23px; height: 23px; border-radius: 6px; }
-  #layer-list .layer-item.sys .eye .icon { width: 14px; height: 14px; }
-  #layer-list .layer-item.sys .lname-static { font-size: 11px; line-height: 1.15; }
-  #layer-list .layer-item.sys[data-sys="tropics"] .lname-static { font-size: 0; }
-  #layer-list .layer-item.sys[data-sys="tropics"] .lname-static::after { content: '南北回帰線'; font-size: 11px; }
-}
+/* v63: compact system layer switches on all screen sizes. */
+#layer-list .layer-item.sys { display: inline-flex; width: calc((100% - 12px)/3); box-sizing: border-box; vertical-align: top; margin: 0 6px 5px 0; padding: 4px 5px; min-height: 34px; gap: 4px; border: 1px solid #ddd; border-radius: 8px; box-shadow: none; cursor: pointer; }
+#layer-list .layer-item.sys:nth-child(odd) { margin-right: 6px; }
+#layer-list .layer-item.sys:nth-child(3n) { margin-right: 0; }
+#layer-list .layer-item.sys .eye { width: 23px; height: 23px; border-radius: 6px; }
+#layer-list .layer-item.sys .eye .icon { width: 14px; height: 14px; }
+#layer-list .layer-item.sys .lname-static { font-size: 11px; line-height: 1.15; white-space: normal; overflow-wrap: anywhere; }
+#layer-list .layer-item.sys .lmeta { display: none; }
+#layer-list .layer-item.sys[data-sys="tropics"] .lname-static { font-size: 0; }
+#layer-list .layer-item.sys[data-sys="tropics"] .lname-static::after { content: '南北回帰線'; font-size: 11px; }
+#layer-list .layer-sep { display: block; clear: both; padding-top: 4px; }
