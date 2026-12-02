@@ -1367,3 +1367,15 @@ input[readonly], textarea[readonly] {
 .lc-log .lc-msg { flex-shrink:0; }
 .lc-msg.source { padding:0 3px; font-size:10px; color:var(--muted); align-self:flex-start; }
 @media (prefers-reduced-motion:reduce) { .lc-dots i { animation:none; } }
+
+/* v59: keep the edit marker and selected drawing layer entirely separate. */
+#edit-badge { white-space:nowrap; width:max-content; max-width:none; gap:5px; padding:6px 8px; font-size:11px; }
+#edit-badge i { flex:none; }
+#edit-badge span { white-space:nowrap; }
+#work-layer-badge { top:calc(54px + env(safe-area-inset-top)); max-width:calc(100% - 32px); padding:6px 14px; min-height:26px; width:max-content; z-index:35; }
+#work-layer-badge #active-layer-name { display:block; font-size:12px; font-weight:600; line-height:16px; }
+#app.edit:has(#work-layer-badge:not(.hidden)) #mode-hint { top:calc(90px + env(safe-area-inset-top)); }
+#app.edit:has(#work-layer-badge:not(.hidden)) #update-bar { top:calc(128px + env(safe-area-inset-top)); }
+@media(max-width:340px) { #edit-badge { top:calc(54px + env(safe-area-inset-top)); left:6px; } #app.edit #work-layer-badge { max-width:calc(100% - 150px); } }
+#loco-chat .lc-head, #loco-chat .lc-form, #loco-status { flex-shrink:0; }
+#loco-chat .lc-log { min-height:0; overflow-y:auto; }
