@@ -1438,3 +1438,8 @@ input[readonly], textarea[readonly] {
 .layer-parent-off { font-size: 10px; color: var(--muted); margin-left: 4px; }
 .folder-preview { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 3px; }
 #layer-list .layer-item.parent-hidden .lbody { opacity: .55; }
+
+/* v72: clip viewport overflow and anchor cached canvas transforms. */
+#map-container { overflow: hidden; }
+#svg-guides { overflow: hidden; }
+#canvas-below, #canvas-above, #canvas-top { transform-origin: 0 0; }
