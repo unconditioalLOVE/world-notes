@@ -1413,3 +1413,28 @@ input[readonly], textarea[readonly] {
 #app.quiz-playing #global-search { display:none; }
 #quiz-float-table { max-height:min(32vh, 260px); overflow:auto; overscroll-behavior:contain; margin:6px 0 10px; }
 @media (min-width: 701px) { #app.panel-open #global-search { right:calc(var(--panel-w) + 12px); } }
+
+/* v66: search stays behind all open menus; overwrite is the primary action. */
+#global-search { z-index: 23; }
+#app.panel-open #global-search { z-index: 21; }
+#sync-account .acc-btns { flex-wrap:wrap; }
+#sync-account #btn-sync-force { flex: 1 1 100%; order:-1; background:#181818; color:#fff; font-weight:700; min-height:46px; }
+#sync-account #btn-sync-now { flex:1 1 100%; }
+.acc-overwrite-at { font-size:11px; color:var(--muted); margin:8px 0 4px; font-variant-numeric:tabular-nums; }
+#map-container { overscroll-behavior:none; -webkit-touch-callout:none; }
+
+/* v67: independent text tool and visible folder membership */
+#seg-tool { flex: 1; min-width: 0; }
+#seg-tool button { flex: 1; min-width: 0; padding-inline: 6px; }
+@media (max-width: 420px) { #seg-tool button { padding-inline: 3px; font-size: 11px; } #bar-edit { gap: 4px; } }
+#layer-list .layer-item.folder.open { margin-bottom: 5px; }
+#layer-list .layer-item.in-folder { margin-left: 25px; margin-bottom: 5px; border-left: 2px solid var(--parent-color); border-radius: 11px; }
+#layer-list .layer-item.in-folder::after { content: ''; position: absolute; left: -15px; top: -8px; bottom: -7px; width: 12px; border-left: 2px solid var(--parent-color); border-bottom: 0; pointer-events: none; }
+#layer-list .layer-item.in-folder.folder-last { margin-bottom: 13px; }
+#layer-list .layer-item.in-folder.folder-last::after { bottom: 50%; border-bottom: 2px solid var(--parent-color); border-bottom-left-radius: 6px; }
+#layer-list .layer-item.in-folder:not(.folder-last) .lbody::before { content: ''; position: absolute; left: -13px; top: 50%; width: 11px; border-top: 2px solid var(--parent-color); pointer-events: none; }
+#layer-list .layer-item.in-folder.active { border-color: #111; background: #f5f5f5; }
+.layer-status { display: inline-block; font-size: 10px; font-weight: 600; color: #fff; background: #333; border-radius: 5px; padding: 2px 6px; }
+.layer-parent-off { font-size: 10px; color: var(--muted); margin-left: 4px; }
+.folder-preview { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 3px; }
+#layer-list .layer-item.parent-hidden .lbody { opacity: .55; }

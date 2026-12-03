@@ -5,7 +5,7 @@
    * 定数
    * ======================================================= */
   const W = 1000;                       // 投影の基準サイズ（画面サイズに依存しない固定投影）
-  const BUILD = '2026-12-04-v64';
+  const BUILD = '2026-12-04-v69';
   const KEY = 'world-notes-v4';
   const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
   const TAP_DIST = 8;
@@ -643,15 +643,54 @@
   const isHistory = () => state.mode === 'history';
   const geography = () => isHistory() ? modes.geo : state;
   const history = () => isHistory() ? state : modes.history;
-  const isReflected = p => isHistory() && !!p && geography().pins.includes(p);
-  // 世界史に反映したピン：位置は地理と共有、名前・メモは世界史側だけで編集（p.h に保存。未編集なら地理の内容を表示）
-  const pinTitle = p => (isReflected(p) && p.h && typeof p.h.title === 'string') ? p.h.title : (p.title || '');
-  const pinMemo = p => (isReflected(p) && p.h && typeof p.h.memo === 'string') ? p.h.memo : (p.memo || '');
+  const otherMode = () => isHistory() ? geography() : history();
+  const isReflected = p => !!p && otherMode().pins.includes(p);
+  const incomingFlag = () => isHistory() ? 'inHistory' : 'inGeo';
+  const outgoingFlag = () => isHistory() ? 'inGeo' : 'inHistory';
+  const incomingText = () => isHistory() ? 'h' : 'g';
+  const outgoingText = () => isHistory() ? 'g' : 'h';
+  const otherModeName = () => isHistory() ? '地理' : '世界史';
+  const shareFlag = p => isReflected(p) ? incomingFlag() : outgoingFlag();
+  const pinKind = p => isHistory() && p.historyRuin ? 'ruin' : p.kind;
+  const pinTitle = p => isReflected(p) ? (p[incomingText()]?.title ?? p.title ?? '') : (p.title || '');
+  const pinMemo = p => isReflected(p) ? (p[incomingText()]?.memo ?? p.memo ?? '') : (p.memo || '');
   function setPinText(p, field, v) {
-    if (isReflected(p)) { if (!p.h) p.h = {}; p.h[field] = v; } else p[field] = v;
+    if (isReflected(p)) {
+      const key = incomingText();
+      p[key] ||= { title: p.title || '', memo: p.memo || '' };
+      p[key][field] = v;
+    } else {
+      const key = outgoingText();
+      // 旧版の未編集フィールドも、変更前の値で独立させる。
+      if (p[outgoingFlag()] || p[key]) p[key] = { title: p.title || '', memo: p.memo || '', ...p[key] };
+      p[field] = v;
+    }
   }
-  const visiblePins = () => isHistory()
-    ? state.pins.concat(geography().pins.filter(p => p.inHistory)) : state.pins;
+  function recordPinField(p, field, value) {
+    const before = field === 'title' ? pinTitle(p) : pinMemo(p);
+    if (before === value) return;
+    const reflected = isReflected(p), key = incomingText();
+    const apply = v => {
+      if (reflected) { p[key] ||= { title: p.title || '', memo: p.memo || '' }; p[key][field] = v; }
+      else setPinText(p, field, v);
+    };
+    apply(value);
+    rememberAction({ mergeKey: `pin:${p.id}:${field}:${editSession}`, undo() { apply(before); }, redo() { apply(value); } });
+  }
+  const visiblePins = () => state.pins.concat(otherMode().pins.filter(p => p[incomingFlag()]));
+  // 地理を共有ピンの唯一の所有元にする。v65の逆方向データも同じ方法で移行。
+  function promoteHistoryPin(p, geo, hist) {
+    const i = hist.pins.indexOf(p);
+    if (i < 0) return;
+    const h = { title: p.title || '', memo: p.memo || '' };
+    const g = { ...h, ...p.g };
+    hist.pins.splice(i, 1);
+    p.title = g.title; p.memo = g.memo; p.h = h; p.inHistory = true;
+    delete p.g; delete p.inGeo;
+    if (p.kind === 'ruin') { p.historyRuin = true; p.kind = 'normal'; }
+    if (geo.pins.some(x => x.id === p.id)) p.id = 'P' + uid();
+    geo.pins.push(p);
+  }
   function notesPayload() {
     return { v: 6, ...modeData(geography()), history: modeData(history()) };
   }
@@ -669,6 +708,7 @@
     // 旧版データの初回読込でも、空の世界史レイヤーのIDは一定にする。
     applyData({ ...h, rankings: undefined, layers: Array.isArray(h.layers) && h.layers.length ? h.layers : [{ ...blankLayer('メモ'), id: 'L-history-default' }] });
     modes.history = snapshotMode();
+    modes.history.pins.filter(p => p.inGeo).forEach(p => promoteHistoryPin(p, modes.geo, modes.history));
     state.mode = desired; Object.assign(state, modes[desired]);
   }
   function switchMode(mode) {
@@ -799,9 +839,11 @@
         id: p.id || 'P' + uid(), lon: p.lon, lat: p.lat,
         title: p.title || '', memo: p.memo || '',
         kind: p.kind === 'capital' ? 'capital' : (isHistory() && p.kind === 'ruin' ? 'ruin' : 'normal'),
-        ...(!isHistory() && p.inHistory === true ? { inHistory: true } : {}),
-        ...(!isHistory() && p.h && typeof p.h === 'object'
-          ? { h: { ...(typeof p.h.title === 'string' ? { title: p.h.title } : {}), ...(typeof p.h.memo === 'string' ? { memo: p.h.memo } : {}) } } : {})
+        ...((!isHistory() && p.historyRuin === true) ? { historyRuin: true } : {}),
+        ...((!isHistory() && p.inHistory === true) ? { inHistory: true } : {}),
+        ...((isHistory() && p.inGeo === true) ? { inGeo: true } : {}),
+        ...((!isHistory() && (p.inHistory || p.h)) ? { h: { title: typeof p.h?.title === 'string' ? p.h.title : (p.title || ''), memo: typeof p.h?.memo === 'string' ? p.h.memo : (p.memo || '') } } : {}),
+        ...((isHistory() && (p.inGeo || p.g)) ? { g: { title: typeof p.g?.title === 'string' ? p.g.title : (p.title || ''), memo: typeof p.g?.memo === 'string' ? p.g.memo : (p.memo || '') } } : {})
       }));
     const kInit = Math.max(window.innerWidth, 320) / W;
     state.layers = (Array.isArray(d.layers) && d.layers.length ? d.layers : [blankLayer('メモ')]).map(l => ({
@@ -848,6 +890,7 @@
     const fids = new Set(state.folders.map(f => f.id));
     state.layers.forEach(l => { if (l.folderId && !fids.has(l.folderId)) l.folderId = null; });
     ensureOrder();
+    if (!layerSelectable(activeLayer())) state.activeLayerId = state.layers.find(layerSelectable)?.id || null;
   }
 
   /* =========================================================
@@ -1227,13 +1270,13 @@
     const sel = root.selectAll('g.pin').data(visiblePins(), d => d.id);
     sel.exit().remove();
     const all = sel.enter().append('g').merge(sel);
-    all.attr('class', d => `pin kind-${d.kind || 'normal'}${state.pqId && d.id === state.pqId ? ' pq-target' : ''}`);
+    all.attr('class', d => `pin kind-${pinKind(d) || 'normal'}${state.pqId && d.id === state.pqId ? ' pq-target' : ''}`);
     all.each(function (d) {
       const g = d3.select(this);
-      const sig = (d.kind || 'normal') + '|' + pinTitle(d) + '|' + (d.id === state.pqId ? 'q' : '') + '|' + (d.id === state.selectedPinId ? '1' : '0');
+      const sig = (pinKind(d) || 'normal') + '|' + pinTitle(d) + '|' + (d.id === state.pqId ? 'q' : '') + '|' + (d.id === state.selectedPinId ? '1' : '0');
       if (this._sig === sig) return; // 内容が同じならDOMを作り直さない
       this._sig = sig;
-      g.html(pinShape(d.kind));
+      g.html(pinShape(pinKind(d)));
       if (d.id === state.selectedPinId) g.append('circle').attr('class', 'sel').attr('r', 11);
       if (state.pqId && d.id === state.pqId) g.append('circle').attr('class', 'pqring').attr('r', 15);
       if (pinTitle(d)) g.append('text').attr('class', 'lbl').attr('x', 11).attr('y', 4).text(pinTitle(d));
@@ -1260,7 +1303,7 @@
       this.style.setProperty('--pin-scale', scale);
       if (!label) return;
       label.setAttribute('x', 11 * scale);
-      const priority = d.id === state.selectedPinId ? 3 : d.kind === 'capital' ? 2 : d.kind === 'ruin' ? 1 : 0;
+      const priority = d.id === state.selectedPinId ? 3 : pinKind(d) === 'capital' ? 2 : pinKind(d) === 'ruin' ? 1 : 0;
       label.style.visibility = 'hidden';
       if (px < -10 || px > sw + 10 || py < -10 || py > sh + 10) return;
       const text = label.textContent;
@@ -1357,7 +1400,7 @@
   function mpts(o) {
     if (o.m) return o.m;
     let m = mcache.get(o);
-    if (!m) { m = o.pts.map(p => projection(p)); mcache.set(o, m); }
+    if (!m) { m = Array.isArray(o.mapPts) ? o.mapPts : o.pts.map(p => projection(p)); mcache.set(o, m); }
     return m;
   }
   function smap(s) {
@@ -1511,8 +1554,32 @@
     }
   }
 
-  function drawStroke(c, s) {
+  // Old saves can wrap an out-of-map longitude to the opposite edge.
+  // Split only legacy paths; new paths retain their original map coordinates.
+  function strokeParts(s) {
     const m = mpts(s);
+    if (s.m || s.mapPts) return [m];
+    const parts = []; let part = [];
+    for (const p of m) {
+      if (!p || !p.every(Number.isFinite)) { if (part.length) parts.push(part); part = []; continue; }
+      if (part.length && Math.abs(p[0] - part[part.length - 1][0]) > W / 2) {
+        parts.push(part); part = [];
+      }
+      part.push(p);
+    }
+    if (part.length) parts.push(part);
+    return parts;
+  }
+  function drawStroke(c, s) {
+    const parts = strokeParts(s);
+    if (parts.length === 1) { drawStrokePart(c, s, parts[0]); return; }
+    parts.forEach((m, i) => {
+      const piece = { ...s, _bb: null, _hk: null };
+      if (piece.kind === 'arrow' && i !== parts.length - 1) piece.kind = undefined;
+      drawStrokePart(c, piece, m);
+    });
+  }
+  function drawStrokePart(c, s, m) {
     if (m.length < 2) return;
     // 画面外の線は描かない（見た目は同じ）
     const pad = (s.width || 1) * 0.5 + 2 + (s.kind ? Math.max((s.width || 1) * 6, s.hl || 12 / state.transform.k) + 2 : 0);
@@ -1754,17 +1821,18 @@
     }),
     removePins: arr => {
       let idx = [];
-      const reflected = arr.filter(isReflected), own = arr.filter(p => !isReflected(p));
+      const reflected = arr.filter(p => isReflected(p) && !isHistory()), own = arr.filter(p => !isReflected(p));
+      const flag = incomingFlag(), source = otherMode();
       return {
         redo() {
           idx = own.map(p => state.pins.indexOf(p));
           state.pins = state.pins.filter(p => !own.includes(p));
-          reflected.forEach(p => { delete p.inHistory; });
+          reflected.forEach(p => { delete p[flag]; });
           if (arr.some(p => p.id === state.selectedPinId)) state.selectedPinId = null;
         },
         undo() {
           own.forEach((p, i) => state.pins.splice(clamp(idx[i], 0, state.pins.length), 0, p));
-          reflected.forEach(p => { if (geography().pins.includes(p)) p.inHistory = true; });
+          reflected.forEach(p => { if (source.pins.includes(p)) p[flag] = true; });
         }
       };
     },
@@ -1801,15 +1869,42 @@
     if (state.panel === 'layer') renderLayers();
     updateUndoButtons();
   }
-  function perform(a, kind) {
-    a.redo();
-    state.undo.push(a);
+  let editSession = 0;
+  document.addEventListener('focusin', () => { editSession++; });
+  document.addEventListener('focusout', () => { editSession++; });
+  function rememberAction(a) {
+    const last = state.undo[state.undo.length - 1];
+    if (a.mergeKey && last?.mergeKey === a.mergeKey && !state.redo.length) last.redo = a.redo;
+    else state.undo.push(a);
     state.redo.length = 0;
     if (state.undo.length > 300) state.undo.shift();
-    afterChange(kind);
+    updateUndoButtons();
   }
-  function undo() { const a = state.undo.pop(); if (!a) return; a.undo(); state.redo.push(a); afterChange(); }
-  function redo() { const a = state.redo.pop(); if (!a) return; a.redo(); state.undo.push(a); afterChange(); }
+  function perform(a, kind) {
+    a.redo(); rememberAction(a); afterChange(kind);
+  }
+  function refreshEditedPanels() {
+    renderMemoMarks();
+    if (state.panel === 'pin') {
+      const p = curPin();
+      if (!p) { state.selectedPinId = null; setPanel(null); }
+      else {
+        $('pin-title').value = pinTitle(p); $('pin-memo').value = pinMemo(p);
+        $('pin-v-title').textContent = pinTitle(p) || '（無題）';
+        $('pin-v-memo').textContent = pinMemo(p);
+        refreshPinShare(p); markKinds();
+      }
+    }
+    if (state.panel === 'country' && state.selectedCountryKey) {
+      cvBaseline = countryUndoSnapshot(state.selectedCountryKey);
+      if (cvs.editing) cvCloseEditor();
+      if (!cvFind(cvs.sel)) cvs.sel = null;
+      renderCanvas();
+      cvBaseline = countryUndoSnapshot(state.selectedCountryKey);
+    }
+  }
+  function undo() { editSession++; const a = state.undo.pop(); if (!a) return; a.undo(); state.redo.push(a); refreshEditedPanels(); afterChange(); }
+  function redo() { editSession++; const a = state.redo.pop(); if (!a) return; a.redo(); state.undo.push(a); refreshEditedPanels(); afterChange(); }
   function updateUndoButtons() {
     $('btn-undo').disabled = !state.undo.length;
     $('btn-redo').disabled = !state.redo.length;
@@ -1818,11 +1913,17 @@
   /* =========================================================
    * 落書き操作
    * ======================================================= */
+  function layerSelectable(l) { return !!l && (!l.folderId || folderById(l.folderId)?.open === true); }
   function drawable() {
     const l = activeLayer();
-    if (!l) return null;
-    if (!l.visible) { showToast('非表示のレイヤーには描けません'); return null; }
-    return l;
+    if (layerSelectable(l) && layerEffectivelyVisible(l)) return l;
+    if (state.panel !== 'layer') { closeMemo(true); setPanel('layer'); }
+    showToast(!layerSelectable(l) ? '表示中のファイルからレイヤーを選択してください' : 'レイヤーを表示してから編集してください');
+    return null;
+  }
+  function drawingPoint(sx, sy) {
+    const p = toMap(sx, sy);
+    return [clamp(p[0], 0.0001, W - 0.0001), clamp(p[1], 0.0001, W - 0.0001)];
   }
 
   function startStroke(sx, sy) {
@@ -1836,7 +1937,7 @@
       above: state.side === 'above',
       land: !eraser && state.landOnly,
       kind: !eraser && state.penKind !== 'line' ? state.penKind : undefined,
-      m: [toMap(sx, sy)]
+      m: [drawingPoint(sx, sy)]
     };
     if (eraser) eraseLassoAt(sx, sy);
     redraw();
@@ -1846,7 +1947,7 @@
   let strokeRaf = 0;
   function moveStroke(sx, sy) {
     if (!cur) return;
-    const p = toMap(sx, sy), l = cur.m[cur.m.length - 1];
+    const p = drawingPoint(sx, sy), l = cur.m[cur.m.length - 1];
     if (Math.hypot(p[0] - l[0], p[1] - l[1]) * state.transform.k < 1.8) return;
     cur.m.push(p);
     if (strokeRaf) return;
@@ -1874,7 +1975,7 @@
   function finishStroke() {
     const s = cur; cur = null;
     const layer = activeLayer();
-    if (!s || !layer) { redraw(); return; }
+    if (!s || !layerSelectable(layer) || !layerEffectivelyVisible(layer)) { redraw(); return; }
     let m = s.m;
     // 矢印の向きは描き終えた時に確定する（簡略化する前の生の軌跡で判定。あとから変わらない）
     const ang = s.kind === 'arrow' && m.length > 1 ? arrowAngle(m, state.transform.k) : null;
@@ -1884,9 +1985,10 @@
       type: s.type, color: s.color, width: +s.width.toFixed(4), above: s.above, land: s.land,
       ...(s.type === 'pen' && (s.kind === 'hachure' || s.kind === 'ridge' || s.kind === 'arrow') ? { kind: s.kind } : {}),
       ...(ang != null ? { ang: +ang.toFixed(4), hl: +Math.max(s.width * 6, 12 / state.transform.k).toFixed(4) } : {}),
+      mapPts: m.map(p => p.map(v => +v.toFixed(5))),
       pts: m.map(p => { const ll = projection.invert(p); return [round4(ll[0]), round4(ll[1])]; })
     };
-    mcache.set(stroke, m);
+    mcache.set(stroke, stroke.mapPts);
     perform(A.addStroke(layer, stroke), 'stroke');
   }
 
@@ -1905,8 +2007,7 @@
     let best = null, bd = Infinity;
     layer.strokes.forEach(s => {
       if (s.type !== 'pen') return;
-      const m = mpts(s);
-      for (let i = 1; i < m.length; i++) {
+      for (const m of strokeParts(s)) for (let i = 1; i < m.length; i++) {
         const d = distPointToSeg(mx, my, m[i - 1][0], m[i - 1][1], m[i][0], m[i][1]) - s.width / 2;
         if (d < bd) { bd = d; best = s; }
       }
@@ -1936,7 +2037,7 @@
 
   function startLasso(sx, sy) {
     if (!drawable()) return false;
-    lasso = { m: [toMap(sx, sy)], s: [[sx, sy]] };
+    lasso = { m: [drawingPoint(sx, sy)], s: [[sx, sy]] };
     return true;
   }
   function moveLasso(sx, sy) {
@@ -1944,7 +2045,7 @@
     const l = lasso.s[lasso.s.length - 1];
     if (Math.hypot(sx - l[0], sy - l[1]) < 2.5) return;
     lasso.s.push([sx, sy]);
-    lasso.m.push(toMap(sx, sy));
+    lasso.m.push(drawingPoint(sx, sy));
     redraw();
   }
 
@@ -1975,7 +2076,7 @@
     const L = lasso; lasso = null;
     redraw();
     const layer = activeLayer();
-    if (!L || !layer) return;
+    if (!L || !layerSelectable(layer) || !layerEffectivelyVisible(layer)) return;
     const all = state.lassoScope === 'all';
     const xs = L.s.map(p => p[0]), ys = L.s.map(p => p[1]);
     if (L.m.length < 6 || Math.max(...xs) - Math.min(...xs) < 8 || Math.max(...ys) - Math.min(...ys) < 8) {
@@ -1997,6 +2098,7 @@
       if (!spec) return;
       const fill = {
         id: 'F' + uid(), kind: 'lasso', country: keys[0], keys, ...spec,
+        mapPts: L.m.map(p => p.map(v => +v.toFixed(5))),
         pts: L.m.map(p => { const ll = projection.invert(p); return [round4(ll[0]), round4(ll[1])]; })
       };
       mcache.set(fill, L.m);
@@ -2082,6 +2184,7 @@
     if (!state.guides.pins) return;
     const { x, y, k } = state.transform;
     const hit = visiblePins().filter(p => {
+      if (isHistory() && isReflected(p)) return false;
       const m = projection([p.lon, p.lat]);
       return Math.hypot(x + m[0] * k - sx, y + m[1] * k - sy) < PIN_HIT;
     });
@@ -2089,7 +2192,7 @@
   }
 
   function clearActiveLayer() {
-    const layer = activeLayer();
+    const layer = drawable();
     if (!layer) return;
     if (!layer.strokes.length && !layer.fills.length && !layer.stamps.length && !layer.texts.length && !layer.notes.length) { showToast('消すものがありません'); return; }
     if (!confirm(`「${layer.name}」の落書き・塗り・${isHistory() ? '' : 'スタンプ・'}文字・メモをすべて消しますか？`)) return;
@@ -2134,7 +2237,7 @@
   function textAt(sx, sy) {
     for (let i = 0; i < state.layers.length; i++) {
       const layer = state.layers[i];
-      if (!layer.visible) continue;
+      if (!layerEffectivelyVisible(layer)) continue;
       for (let j = layer.texts.length - 1; j >= 0; j--) {
         const t = layer.texts[j], r = textRect(t);
         let qx = sx, qy = sy;
@@ -2358,8 +2461,8 @@
     const p = drag.pin;
     if (!cancelled && visiblePins().includes(p) && (p.lon !== drag.ll[0] || p.lat !== drag.ll[1])) {
       // 世界史への反映ピンも地理の実体を参照するため、両モードに位置が反映される。
-      [p.lon, p.lat] = drag.ll;
-      save();
+      const before = [p.lon, p.lat], after = drag.ll.slice();
+      perform({ undo() { [p.lon, p.lat] = before; }, redo() { [p.lon, p.lat] = after; } });
     }
     positionPins();
   }
@@ -2377,9 +2480,9 @@
 
   container.addEventListener('contextmenu', e => e.preventDefault());
 
-  container.addEventListener('pointerdown', e => {
+  function mapDown(e) {
     if (!dataReady) return;
-    try { container.setPointerCapture(e.pointerId); } catch { /* noop */ }
+    if (e.pointerType !== 'touch') { try { container.setPointerCapture(e.pointerId); } catch { /* noop */ } }
     ptrs.set(e.pointerId, pos(e));
     if (ptrs.size === 2) {
       abortGesture();
@@ -2400,6 +2503,7 @@
     }
 
     if (state.edit && state.tool === 'draw') {
+      if (!drawable()) { g = { type: 'none' }; return; }
       const sub = state.sub;
       if (sub === 'pen' || (sub === 'eraser' && state.eraser === 'normal')) {
         if (startStroke(sx, sy)) { g = { type: 'stroke' }; return; }
@@ -2419,16 +2523,16 @@
       const p = pinAt(sx, sy);
       if (p) armPinMove(p, e.pointerId);
     }
-  });
+  }
 
-  container.addEventListener('pointermove', e => {
+  function mapMove(e) {
     if (!ptrs.has(e.pointerId)) return;
     const p = pos(e);
     ptrs.set(e.pointerId, p);
     if (!g) return;
 
     if (g.type === 'pinch') {
-      if (ptrs.size !== 2) return;
+      if (ptrs.size < 2 || !pinch) return;
       const [a, b] = [...ptrs.values()];
       const d = Math.max(dist(a, b), 1), m = mid(a, b);
       zoomBy(pinch.m[0], pinch.m[1], d / pinch.d);
@@ -2468,12 +2572,18 @@
         requestRender();
       }
     }
-  });
+  }
 
   function endPointer(e, cancelled) {
     if (!ptrs.delete(e.pointerId)) return;
     if (g && g.type === 'pinch') {
-      if (ptrs.size === 0) { g = null; pinch = null; } else g = { type: 'none' };
+      if (ptrs.size >= 2) {
+        const [a,b] = [...ptrs.values()]; pinch = {d: Math.max(1,dist(a,b)), m: mid(a,b)};
+      } else if (ptrs.size === 1 && !cancelled) {
+        const [a] = ptrs.values(); pinch = null; startPan(a[0],a[1],false);
+        g.moved = true; container.classList.add('panning');
+      } else { g = ptrs.size ? {type:'none'} : null; pinch = null; }
+
       return;
     }
     if (g && g.type === 'none') { if (!ptrs.size) g = null; return; }
@@ -2488,9 +2598,42 @@
     else if (cg.type === 'lasso') { if (cancelled) { lasso = null; redraw(); } else finishLasso(); }
     else if (cg.type === 'pan' && !cancelled && cg.tap && !cg.moved && Date.now() - cg.t < TAP_MS) handleTap(cg.sx, cg.sy);
   }
-  container.addEventListener('pointerup', e => endPointer(e, false));
-  container.addEventListener('pointercancel', e => endPointer(e, true));
-  container.addEventListener('lostpointercapture', e => endPointer(e, true));
+  const pointerOnly = fn => e => { if (e.pointerType !== 'touch') fn(e); };
+  container.addEventListener('pointerdown', pointerOnly(mapDown));
+  container.addEventListener('pointermove', pointerOnly(mapMove));
+  container.addEventListener('pointerup', pointerOnly(e => endPointer(e, false)));
+  container.addEventListener('pointercancel', pointerOnly(e => endPointer(e, true)));
+  container.addEventListener('lostpointercapture', pointerOnly(e => endPointer(e, true)));
+  const touchId = t => 'touch:' + t.identifier;
+  const touchEvent = (t,e) => ({pointerId:touchId(t), pointerType:'touch', clientX:t.clientX, clientY:t.clientY, preventDefault:()=>e.preventDefault()});
+  function resetMapPointers() { abortGesture(); ptrs.clear(); }
+  container.addEventListener('touchstart', e => {
+    if (e.cancelable) e.preventDefault();
+    const changed = Array.from(e.changedTouches), newIds = new Set(changed.map(touchId));
+    const live = new Set(Array.from(e.touches).map(touchId));
+    // Safariが終了イベントを失った場合も、次のジェスチャーで回復。
+    for (const id of [...ptrs.keys()]) if (!live.has(id)) endPointer({pointerId:id},true);
+    if (![...ptrs.keys()].some(id => live.has(id) && !newIds.has(id))) resetMapPointers();
+    for (const t of changed) mapDown(touchEvent(t,e));
+  }, {passive:false});
+  container.addEventListener('touchmove', e => {
+    if (e.cancelable) e.preventDefault();
+    const active = Array.from(e.touches).filter(t => ptrs.has(touchId(t)));
+    if (g?.type === 'pinch' && active.length >= 2) {
+      for (const t of active) ptrs.set(touchId(t),pos(t));
+      mapMove(touchEvent(active[0],e));
+    } else for (const t of Array.from(e.changedTouches)) mapMove(touchEvent(t,e));
+  }, {passive:false});
+  function finishTouches(e,cancelled) {
+    for (const t of Array.from(e.changedTouches)) if (ptrs.has(touchId(t))) endPointer(touchEvent(t,e),cancelled);
+    if (!Array.from(e.touches).some(t => ptrs.has(touchId(t))) && [...ptrs.keys()].some(id => typeof id === 'string')) resetMapPointers();
+  }
+  window.addEventListener('touchend',e=>finishTouches(e,false),true);
+  window.addEventListener('touchcancel',e=>finishTouches(e,true),true);
+  window.addEventListener('blur',resetMapPointers);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden) resetMapPointers();});
+  container.addEventListener('gesturestart',e=>e.preventDefault(),{passive:false});
+  container.addEventListener('gesturechange',e=>e.preventDefault(),{passive:false});
 
   container.addEventListener('wheel', e => {
     e.preventDefault();
@@ -2526,6 +2669,7 @@
       const f = featureAtMap(...toMap(sx, sy));
       if (f) openCountry(f); else if (state.panel === 'country') closeMemo();
     } else if (state.tool === 'draw') {
+      if (!drawable()) return;
       const sub = state.sub;
       if (sub === 'country-fill') fillCountryAt(sx, sy);
       else if (sub === 'lasso') { if (needTarget()) pickTarget(sx, sy); }
@@ -2543,8 +2687,7 @@
     const ll = projection.invert(toMap(sx, sy));
     if (!ll || Math.abs(ll[1]) > 85) return;
     const pin = { id: 'P' + uid(), lon: round4(ll[0]), lat: round4(ll[1]), title: '', memo: '', kind: 'normal' };
-    state.pins.push(pin);
-    save();
+    perform({ blankPin: pin, undo() { state.pins = state.pins.filter(p => p !== pin); }, redo() { if (!state.pins.includes(pin)) state.pins.push(pin); } });
     openPin(pin);
   }
 
@@ -2588,9 +2731,9 @@
     const memo = pinMemo(pin).trim();
     $('pin-v-memo').textContent = pinMemo(pin);
     $('pin-v-memo').classList.toggle('hidden', !memo);
-    $('pin-v-badge').textContent = pin.kind === 'ruin' ? '遺跡' : '首都';
-    $('pin-v-badge').dataset.kind = pin.kind;
-    $('pin-v-badge').classList.toggle('hidden', !['capital', 'ruin'].includes(pin.kind));
+    $('pin-v-badge').textContent = pinKind(pin) === 'ruin' ? '遺跡' : '首都';
+    $('pin-v-badge').dataset.kind = pinKind(pin);
+    $('pin-v-badge').classList.toggle('hidden', !['capital', 'ruin'].includes(pinKind(pin)));
     refreshPinShare(pin);
     markKinds();
     setPanel('pin');
@@ -2604,16 +2747,20 @@
     $('btn-save-pin').classList.remove('hidden');
     $('btn-delete-pin').classList.toggle('hidden', reflected);
     const b = $('btn-share-pin');
-    b.classList.toggle('hidden', !p || (isHistory() && !reflected) || (!isHistory() && !state.edit));
-    b.disabled = !p || !(p.title || '').trim();
-    b.textContent = p?.inHistory ? '世界史への反映を解除' : '世界史にも表示';
-    b.setAttribute('aria-pressed', String(!!p?.inHistory));
-    $('pin-share-note').classList.toggle('hidden', !reflected);
+    b.classList.toggle('hidden', !p || reflected || !state.edit);
+    b.disabled = !p || (!reflected && !(p.title || '').trim());
+    const active = !!p && !!p[shareFlag(p)];
+    const dest = reflected ? (isHistory() ? '世界史' : '地理') : otherModeName();
+    b.textContent = active ? `${dest}への反映を解除` : (isHistory() ? '地理に反映' : '世界史にも表示');
+    b.setAttribute('aria-pressed', String(active));
+    const note = $('pin-share-note');
+    note.textContent = `${otherModeName()}から反映中。位置は共有、名前・メモはこのモードだけで編集できます。`;
+    note.classList.toggle('hidden', !reflected);
   }
   function markKinds() {
     const p = curPin();
     $('kind-chips').querySelectorAll('button').forEach(b => {
-      b.classList.toggle('active', !!p && b.dataset.kind === p.kind);
+      b.classList.toggle('active', !!p && b.dataset.kind === pinKind(p));
       b.classList.toggle('hidden', b.dataset.kind === 'ruin' && !isHistory());
       b.disabled = isReflected(p);
     });
@@ -2628,6 +2775,7 @@
     $('country-head').textContent = f._name;
     $('country-v-title').textContent = f._name;
     cvReset();
+    cvBaseline = countryUndoSnapshot(f._key);
     setPanel('country');
     $('country-body').scrollTop = 0;
     renderCanvas();
@@ -2649,6 +2797,7 @@
     }
     if (name !== 'stats') { try { if (!(st && st.quizPlaying)) clearQuizMapMode(); } catch (_) { /* noop */ } }   // 統計の区分図は統計パネルを離れたら戻す
     if (name && name !== state.panel) locoCloseChat();
+    if (name && name !== state.panel && !$('global-search-panel').classList.contains('hidden')) $('global-search-close').click();
     state.panel = name;
     ['layer', 'pin', 'country', 'note', 'sync', 'stats', 'quiz'].forEach(n => {
       const el = $(n + '-panel');
@@ -2689,6 +2838,10 @@
     if (state.edit) {
       const p = curPin();
       if (p && !isReflected(p) && !p.title.trim()) {
+        const idx = state.pins.indexOf(p);
+        const last = state.undo[state.undo.length - 1];
+        if (last?.blankPin === p) state.undo.pop();
+        else rememberAction({ undo() { if (!state.pins.includes(p)) state.pins.splice(clamp(idx, 0, state.pins.length), 0, p); }, redo() { state.pins = state.pins.filter(x => x !== p); } });
         state.pins = state.pins.filter(x => x !== p);
       }
       if (nt && !nt.n.text.trim()) {
@@ -2816,7 +2969,30 @@
     return e || null;
   }
   const cvFind = id => { const e = cvEntry(); return e && (e.blocks || []).find(b => b.id === id); };
-  function cvCommit() { renderMemoMarks(); saveSoon(); }
+  let cvBaseline = null;
+  function countryUndoSnapshot(key) {
+    const entry = state.countries[key];
+    if (!entry) return null;
+    const blocks = (entry.blocks || []).filter(cvHasContent);
+    const inherited = isHistory() ? geography().countries[key] : null;
+    if (inherited && JSON.stringify(blocks) === JSON.stringify(inherited.blocks || [])) return null;
+    if (!blocks.length && !(isHistory() && entry.own && inherited)) return null;
+    return JSON.parse(JSON.stringify({ ...entry, blocks }));
+  }
+  function cvCommit() {
+    const key = state.selectedCountryKey;
+    if (key && state.edit) {
+      const before = cvBaseline, after = countryUndoSnapshot(key);
+      if (JSON.stringify(before) !== JSON.stringify(after)) {
+        const apply = value => { if (value) state.countries[key] = JSON.parse(JSON.stringify(value)); else delete state.countries[key]; };
+        const focused = document.activeElement;
+        const mergeKey = focused?.matches('#cv-editor input, #cv-editor textarea') ? `country:${key}:${editSession}` : null;
+        rememberAction({ mergeKey, undo() { apply(before); }, redo() { apply(after); } });
+      }
+      cvBaseline = after;
+    }
+    renderMemoMarks(); saveSoon();
+  }
   // パネルを閉じる時：空のメモと、中身がなくなった国のデータは消す
   function cvPrune() {
     const key = state.selectedCountryKey, e = key && state.countries[key];
@@ -2839,6 +3015,7 @@
   function cvReset() {
     cvEndDrag();
     cvPrune();
+    cvBaseline = null;
     cvs.sel = null; cvs.editing = null;
     $('cv-editor').classList.add('hidden');
     $('cv-editor').innerHTML = '';
@@ -5453,6 +5630,18 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     $('work-layer-badge').classList.toggle('hidden', !layer);
     el.title = layer ? layer.name : '';
   }
+  // 国塗りは同一国への重ね塗りを1件に集約。投げ縄は独立した塗りとして数える。
+  function layerFillCount(layer) {
+    const countries = new Set();
+    let lassos = 0;
+    for (const f of layer.fills) {
+      if (f.kind === 'lasso') { lassos++; continue; }
+      if (f.kind !== 'country') continue;
+      const key = f.keys?.[0] || f.country;
+      if (key) countries.add(key);
+    }
+    return countries.size + lassos;
+  }
   function renderLayers() {
     updateActiveLayerBadge();
     ensureOrder();
@@ -5504,14 +5693,19 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       div.dataset.id = layer.id;
       div.dataset.kind = 'layer';
       if (layer.folderId) div.dataset.folderId = layer.folderId;
-      if (depth) div.style.marginLeft = '18px';
-      const nLines = layer.strokes.filter(s => s.type === 'pen').length;
-      const nFill = layer.fills.filter(f => f.kind === 'country').length;
+      if (depth) {
+        const folder = folderById(layer.folderId);
+        div.style.setProperty('--parent-color', folderColor(folder?.color) || '#b8b8b8');
+        div.classList.toggle('folder-last', layersInFolder(layer.folderId).at(-1) === layer);
+        div.classList.toggle('parent-hidden', folder?.visible === false);
+      }
+      const nFill = layerFillCount(layer);
       div.innerHTML = `
         <button class="eye ${layer.visible ? '' : 'off'}" data-act="eye" title="${layer.visible ? '非表示' : '表示'}" aria-label="表示切替">${layer.visible ? ICON.eye : ICON.eyeOff}</button>
         <div class="lbody">
           <input type="text" class="lname" value="${esc(layer.name)}" maxlength="40" ${state.edit ? '' : 'readonly'} />
-          <div class="lmeta">線 <b>${nLines}</b> ・ 塗り <b>${nFill}</b> ${isHistory() ? '' : `・ スタンプ <b>${layer.stamps.length}</b> `}・ 文字 <b>${layer.texts.length}</b> ・ メモ <b>${layer.notes.length}</b></div>
+          ${active ? '<span class="layer-status">作業中</span>' : ''}${depth && folderById(layer.folderId)?.visible === false ? '<span class="layer-parent-off">フォルダ非表示</span>' : ''}
+          <div class="lmeta">塗り <b>${nFill}</b> ${isHistory() ? '' : `・ スタンプ <b>${layer.stamps.length}</b> `}・ 文字 <b>${layer.texts.length}</b> ・ メモ <b>${layer.notes.length}</b></div>
         </div>
         <div class="lactions edit-only">
           <button type="button" class="drag-handle" data-act="drag" title="長押し不要：ドラッグで並び替え">⠿</button>
@@ -5536,10 +5730,11 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       if (picking) div.classList.add('picking');
       div.innerHTML = `
         <button class="eye ${folder.visible === false ? 'off' : ''}" data-act="folder-eye" title="${folder.visible === false ? '表示' : '非表示'}" aria-label="表示切替">${folder.visible === false ? ICON.eyeOff : ICON.eye}</button>
-        <button class="fold-toggle" data-act="fold" title="${folder.open ? '閉じる' : '開く'}" aria-label="開閉">${folder.open ? '▼' : '▶'}</button>
+        <button class="fold-toggle" data-act="fold" title="${folder.open ? '閉じる' : '開く'}" aria-label="開閉" aria-expanded="${!!folder.open}">${folder.open ? '▼' : '▶'}</button>
         <div class="lbody">
           <input type="text" class="lname" value="${esc(folder.name)}" maxlength="40" ${state.edit ? '' : 'readonly'} data-folder="1" />
-          <div class="lmeta">レイヤー <b>${kids.length}</b></div>
+          <div class="lmeta">レイヤー <b>${kids.length}</b> 件${folder.open ? ' ・ 展開中' : ''}${kids.some(l => l.id === state.activeLayerId) ? ' ・ <b>作業中のレイヤーあり</b>' : ''}</div>
+          ${!folder.open && kids.length ? `<div class="folder-preview">${kids.map(l => esc(l.name)).join('、')}</div>` : ''}
         </div>
         <div class="lactions edit-only">
           <button type="button" class="fcolor-btn" data-act="color" title="枠の色" aria-label="枠の色" aria-expanded="${picking}"><i></i></button>
@@ -5667,6 +5862,9 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       }
       if (act === 'fold') {
         folder.open = !folder.open;
+        if (!folder.open && activeLayer()?.folderId === folder.id) {
+          abortGesture(); finalizeText(); state.activeLayerId = null;
+        }
         save(); renderLayers();
         return;
       }
@@ -5705,12 +5903,13 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       finalizeText();
       state.layers = state.layers.filter(l => l !== layer);
       state.order = state.order.filter(o => !(o.t === 'layer' && o.id === id));
-      if (state.activeLayerId === layer.id) state.activeLayerId = state.layers[0].id;
+      if (state.activeLayerId === layer.id) state.activeLayerId = state.layers.find(layerSelectable)?.id || null;
       state.undo.length = 0; state.redo.length = 0; updateUndoButtons();
       save(); renderLayers(); renderFills(); redraw(); renderNotes();
       return;
     }
     if (!act) {
+      if (!layerSelectable(layer)) return;
       state.selectedFolderId = layer.folderId || null;
       if (state.activeLayerId !== layer.id) {
         finalizeText();
@@ -6292,7 +6491,8 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     $('lbl-edit').textContent = state.edit ? '完了' : '編集';
     $('bar-edit').classList.toggle('hidden', !state.edit);
     const drawBar = state.edit && state.tool === 'draw' && state.sub !== 'note';
-    const toolKey = state.tool === 'draw' && state.sub === 'note' ? 'note' : state.tool;
+    const toolKey = state.tool === 'draw' && ['note', 'text'].includes(state.sub) ? state.sub : state.tool;
+    $('seg-sub').parentElement.classList.toggle('hidden', toolKey === 'text');
     $('edit-badge').classList.toggle('hidden', !state.edit);
     updateActiveLayerBadge();
     $('bar-draw').classList.toggle('hidden', !drawBar);
@@ -6444,10 +6644,11 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       const b = e.target.closest('button'); if (!b) return;
       abortGesture(); finalizeText(); closeMemo();
       const t = b.dataset.tool;
+      if (['draw', 'note', 'text'].includes(t) && !drawable()) return;
       if (t === 'draw' && state.panel === 'layer') setPanel(null);
-      if (t === 'note') { state.tool = 'draw'; state.sub = 'note'; }       // メモ＝落書き内のメモ機能（レイヤーごとに追加）
-      else if (t === 'draw' && state.tool === 'draw' && state.sub !== 'note') { state.tool = 'pin'; }
-      else { state.tool = t; if (t === 'draw' && state.sub === 'note') state.sub = 'pen'; }
+      if (t === 'note' || t === 'text') { state.tool = 'draw'; state.sub = t; }       // メモ＝落書き内のメモ機能（レイヤーごとに追加）
+      else if (t === 'draw' && state.tool === 'draw' && !['note', 'text'].includes(state.sub)) { state.tool = 'pin'; }
+      else { state.tool = t; if (t === 'draw' && ['note', 'text'].includes(state.sub)) state.sub = 'pen'; }
       state.lassoKey = null;
       updateUI(); renderHighlight();
     });
@@ -6534,30 +6735,44 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     $('btn-close-pin').onclick = () => closeMemo();
     $('pin-title').addEventListener('input', () => {
       const p = curPin(); if (!p || !state.edit) return;
-      setPinText(p, 'title', $('pin-title').value);
+      recordPinField(p, 'title', $('pin-title').value);
       refreshPinShare(p); renderPins(); saveSoon();
     });
     $('pin-memo').addEventListener('input', () => {
       const p = curPin(); if (!p || !state.edit) return;
-      setPinText(p, 'memo', $('pin-memo').value); saveSoon();
+      recordPinField(p, 'memo', $('pin-memo').value); saveSoon();
     });
     $('btn-save-pin').onclick = () => { if (!state.edit) return; save(); closeMemo(); };
     $('btn-delete-pin').onclick = () => {
       if (!state.edit) return;
       const p = curPin(); if (!p || isReflected(p)) return;
       if (p.title.trim() && !confirm(`ピン「${p.title}」を削除しますか？`)) return;
-      state.pins = state.pins.filter(x => x !== p);
+      perform(A.removePins([p]));
       state.selectedPinId = null;
       save(); closeMemo(); renderPins();
     };
     $('btn-share-pin').onclick = () => {
       const p = curPin();
-      if (!p || !p.title.trim() || (isHistory() && !isReflected(p))) return;
-      if (p.inHistory) {
-        delete p.inHistory;
-        if (isHistory()) { state.selectedPinId = null; closeMemo(); }
-        showToast('世界史への反映を解除しました');
-      } else { p.inHistory = true; showToast('世界史にも表示しました'); }
+      if (!p || isReflected(p) || !state.edit || !p.title.trim()) return;
+      if (isHistory()) {
+        promoteHistoryPin(p, geography(), state);
+        state.selectedPinId = p.id;
+        save(); renderPins(); refreshPinShare(p); markKinds();
+        showToast('地理に反映しました。反映の管理は地理から行えます');
+        return;
+      }
+      const reflected = isReflected(p), flag = shareFlag(p);
+      const dest = reflected ? (isHistory() ? '世界史' : '地理') : otherModeName();
+      if (p[flag]) {
+        delete p[flag];
+        if (reflected) { state.selectedPinId = null; closeMemo(); }
+        showToast(`${dest}への反映を解除しました`);
+      } else {
+        const key = outgoingText();
+        p[key] ||= { title: p.title || '', memo: p.memo || '' };
+        p[flag] = true;
+        showToast(`${dest}に反映しました`);
+      }
       save(); renderPins();
       if (state.panel === 'pin') refreshPinShare(p);
     };
@@ -6567,7 +6782,9 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       b.dataset.kind = k.id; b.textContent = k.name;
       b.onclick = () => {
         const p = curPin(); if (!p || !state.edit || isReflected(p) || (!isHistory() && k.id === 'ruin')) return;
-        p.kind = k.id; save(); markKinds(); renderPins();
+        const before = p.kind, after = k.id;
+        if (before !== after) perform({ undo() { p.kind = before; }, redo() { p.kind = after; } });
+        markKinds();
       };
       kc.appendChild(b);
     });
@@ -6680,6 +6897,8 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     $('sync-login').classList.toggle('hidden', !!sync.user || sync.status === 'unconfigured');
     $('sync-account').classList.toggle('hidden', !sync.user);
     $('sync-user').textContent = sync.user ? sync.user.email : '';
+    const at = sync.user ? Number(lsGet('wn-overwrite-at:' + sync.user.uid, '0')) : 0;
+    $('sync-overwrite-at').textContent = at > 0 && Number.isFinite(at) ? '最終上書き：' + new Date(at).toLocaleString('ja-JP', {year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}) : '最終上書き：未確認';
   }
 
   async function syncNow(toast) {
@@ -6707,6 +6926,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
         say('クラウドに保存がありません。先に「上書き」を押してください');
         return;
       }
+      if (remote.at && sync.user) lsSet('wn-overwrite-at:' + sync.user.uid, remote.at);
       const dirty = lsGet('wn-sync-dirty', '0') === '1';
       if (remote.rev === sync.rev && !dirty) {
         setSyncStatus('ok', hhmm());
@@ -6758,7 +6978,8 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       const ops = [];
       for (let i = 0; i < n; i++) ops.push({ type: 'set', id: 'c' + i, data: { s: str.slice(i * SYNC_CH, (i + 1) * SYNC_CH) } });
       for (let i = n; i < (sync.lastN || 0); i++) ops.push({ type: 'delete', id: 'c' + i });
-      ops.push({ type: 'set', id: 'head', data: { rev, n, by: DEVICE, at: Date.now() } });
+      const at = Date.now(), account = sync.user.uid;
+      ops.push({ type: 'set', id: 'head', data: { rev, n, by: DEVICE, at } });
       const MAX_BATCH = 400;
       for (let i = 0; i < ops.length; i += MAX_BATCH) {
         const b = sync.db.batch();
@@ -6772,6 +6993,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       }
       sync.rev = rev; sync.lastN = n; lsSet('wn-sync-rev', rev);
       if (sync.ver === v) lsSet('wn-sync-dirty', '0');
+      lsSet('wn-overwrite-at:' + account, at);
       ok = true;
       setSyncStatus('ok', hhmm());
     } catch (e) {
@@ -6842,6 +7064,15 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     sync.on = true;
     // クラウドの監視はしない。保存は「上書き」、受け取りは「今すぐ同期」を押した時だけ
     setSyncStatus('ready');
+    // 日付だけ取得。端末のメモを自動同期することはない。
+    try {
+      const snap = await sync.ref.doc('head').get();
+      if (sync.user?.uid === user.uid && snap.exists && snap.data().at) {
+        const k = 'wn-overwrite-at:' + user.uid;
+        lsSet(k, Math.max(Number(lsGet(k, '0')) || 0, snap.data().at));
+        renderSyncPanel();
+      }
+    } catch (_) { /* offline: retain cached date */ }
   }
 
   function stopSync() {
@@ -7021,8 +7252,8 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     if (!Number.isFinite(lon) || !Number.isFinite(lat) || Math.abs(lon) > 180 || Math.abs(lat) > 85) return null;
     return [round4(lon), round4(lat)];
   };
-  const locoSnap = p => ({ title: p.title, memo: p.memo, kind: p.kind, h: p.h ? { ...p.h } : undefined });
-  const locoRestore = (p, s) => { p.title = s.title; p.memo = s.memo; p.kind = s.kind; if (s.h) p.h = { ...s.h }; else delete p.h; };
+  const locoSnap = p => ({ title: p.title, memo: p.memo, kind: p.kind, h: p.h ? { ...p.h } : undefined, g: p.g ? { ...p.g } : undefined });
+  const locoRestore = (p, s) => { p.title = s.title; p.memo = s.memo; p.kind = s.kind; if (s.h) p.h = { ...s.h }; else delete p.h; if (s.g) p.g = { ...s.g }; else delete p.g; };
   function locoFindPin(ref) {
     const pins = visiblePins();
     const byId = pins.find(p => p.id === ref);
@@ -7075,7 +7306,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     delete_pin(o) {
       const f = locoFindPin(o.pin); if (f.error) return f;
       const p = f.pin, idx = state.pins.indexOf(p);
-      if (idx < 0) return { error: `「${pinTitle(p)}」は世界史に反映されたピンです。地理モードで削除してください` };
+      if (idx < 0) return { error: `「${pinTitle(p)}」は反映されたピンです。${otherModeName()}モードで削除してください` };
       const act = {
         redo() { state.pins = state.pins.filter(x => x !== p); if (state.selectedPinId === p.id) { state.selectedPinId = null; if (state.panel === 'pin') setPanel(null); } },
         undo() { if (!state.pins.includes(p)) state.pins.splice(clamp(idx, 0, state.pins.length), 0, p); }
@@ -7167,9 +7398,9 @@ JSONのみで回答してください（説明文・コードブロックは禁�
   function locoContext() {
     const keys = new Set([...Object.keys(state.countries), ...(isHistory() ? Object.keys(geography().countries) : [])]);
     const geo = geography(), hist = history();
-    const describe = (p, reflected = false) => ({ id: p.id, title: reflected ? (p.h?.title ?? p.title) : p.title, memo: reflected ? (p.h?.memo ?? p.memo) : p.memo, lon: p.lon, lat: p.lat, sharedFromGeography: reflected });
+    const describe = (p, key = null) => ({ id: p.id, title: key ? (p[key]?.title ?? p.title) : p.title, memo: key ? (p[key]?.memo ?? p.memo) : p.memo, lon: p.lon, lat: p.lat, sharedFromGeography: key === 'h', sharedFromHistory: key === 'g' });
     const byMode = (m, pins) => ({ pins, countries: Object.entries(m.countries || {}).map(([key,c]) => ({ key, name: countryNameByKey(key), blocks: c.blocks || [] })), notes: (m.layers || []).flatMap(l => (l.notes || []).map(n => ({layer:l.name,text:n.text,lon:n.lon,lat:n.lat}))) });
-    return { mode: state.mode, modeName: isHistory() ? '世界史モード' : '地理モード', modes: { '地理モード': byMode(geo, geo.pins.map(p => describe(p))), '世界史モード': byMode(hist, hist.pins.map(p => describe(p)).concat(geo.pins.filter(p => p.inHistory).map(p => describe(p,true)))) }, selectedPinId: state.selectedPinId, selectedCountryKey: state.selectedCountryKey,
+    return { mode: state.mode, modeName: isHistory() ? '世界史モード' : '地理モード', modes: { '地理モード': byMode(geo, geo.pins.map(p => describe(p)).concat(hist.pins.filter(p => p.inGeo).map(p => describe(p,'g')))), '世界史モード': byMode(hist, hist.pins.map(p => describe(p)).concat(geo.pins.filter(p => p.inHistory).map(p => describe(p,'h')))) }, selectedPinId: state.selectedPinId, selectedCountryKey: state.selectedCountryKey,
       pins: visiblePins().map(p => ({ id: p.id, title: pinTitle(p), memo: pinMemo(p), lon: p.lon, lat: p.lat, kind: p.kind })),
       countries: [...keys].map(key => ({ key, name: countryNameByKey(key), blocks: (countryFor(key)?.blocks || []).map(({id,x,y,w,h,...data}) => data) })),
       notes: state.layers.flatMap(l => l.notes.map(n => ({ layer: l.name, id: n.id, text: n.text, lon: n.lon, lat: n.lat }))) };

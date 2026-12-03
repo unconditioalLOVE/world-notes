@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>WORLD NOTES</title>
-  <link rel="stylesheet" href="style.css?v=64" />
+  <link rel="stylesheet" href="style.css?v=68" />
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 </head>
 <body>
@@ -68,7 +68,6 @@
             <button data-sub="eraser">消しゴム</button>
             <button data-sub="country-fill">国塗り</button>
             <button data-sub="lasso">投げ縄</button>
-            <button data-sub="text">テキスト</button>
             <button data-sub="stamp">スタンプ</button>
           </div>
         </div>
@@ -172,8 +171,9 @@
         <div class="seg" id="seg-tool">
           <button data-tool="pin">ピン</button>
           <button data-tool="country">国メモ</button>
-          <button data-tool="note">メモ</button>
+          <button data-tool="text">テキスト</button>
           <button data-tool="draw">落書き</button>
+          <button data-tool="note">メモ</button>
         </div>
         <button id="btn-undo" class="icon-btn" title="元に戻す" aria-label="元に戻す">
           <svg viewBox="0 0 24 24" class="icon"><path d="M9 14l-4-4 4-4M5 10h9a5 5 0 010 10h-2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -259,7 +259,7 @@
             <div id="kind-chips" class="kind-chips"></div>
           </div>
           <div class="memo-section">
-            <label>タイトル（空のままだと自動で削除されます）</label>
+            <label>タイトル</label>
             <input type="text" id="pin-title" placeholder="タイトル" />
           </div>
           <div class="memo-section">
@@ -273,7 +273,7 @@
         </div>
         <div class="memo-section pin-share-section">
           <button id="btn-share-pin" class="chip-btn hidden" type="button">世界史にも表示</button>
-          <p id="pin-share-note" class="note hidden">地理から反映中。位置は地理と共有、名前・メモは世界史モードだけで編集できます（地理側は変わりません）。</p>
+          <p id="pin-share-note" class="note hidden">反映中。位置は共有、名前・メモはこのモードだけで編集できます。</p>
         </div>
       </div>
     </div>
@@ -342,7 +342,7 @@
         <div class="view-card view-only"><p id="note-v-text" class="note-text"></p></div>
         <div class="edit-only">
           <div class="memo-section">
-            <label>内容（空のままだと自動で削除されます）</label>
+            <label>内容</label>
             <textarea id="note-text" placeholder="メモを書く..."></textarea>
             <div class="btn-row">
               <button id="btn-save-note" class="primary-btn">保存</button>
@@ -379,9 +379,10 @@
           <div id="sync-account" class="hidden">
             <p class="acc-user"><span class="acc-user-k">ログイン中</span><span id="sync-user"></span></p>
             <div class="acc-btns">
-              <button id="btn-sync-now" class="primary-btn">今すぐ同期</button>
-              <button id="btn-sync-force" class="chip-btn">この端末の内容で上書き</button>
+              <button id="btn-sync-now" class="chip-btn">今すぐ同期</button>
+              <button id="btn-sync-force" class="primary-btn">この端末の内容で上書き</button>
             </div>
+            <p id="sync-overwrite-at" class="acc-overwrite-at" aria-live="polite"></p>
             <button id="btn-sync-out" class="acc-link danger" type="button">ログアウト</button>
           </div>
         </section>
@@ -389,7 +390,7 @@
         <section class="acc-sec">
           <h4 class="acc-h">LOCO <span class="acc-tag">AIアシスタント</span></h4>
           <label class="acc-switch">
-            <span class="acc-switch-t">LOCOを表示<small>地理の質問に答え、ピンを操作します。画面の左右端に、丸いキャラクターが磁石のように粘着します。引き離して浮かせてから押すと会話できます。</small></span>
+            <span class="acc-switch-t">LOCOを表示</span>
             <input type="checkbox" id="loco-toggle" role="switch" />
             <i aria-hidden="true"></i>
           </label>
@@ -676,6 +677,6 @@
   <div id="stamp-backdrop" class="hidden"></div>
   <div id="stamp-menu" class="hidden" role="listbox" aria-label="スタンプ一覧"></div>
   <script src="firebase-config.js"></script>
-  <script src="app.js?v=64"></script>
+  <script src="app.js?v=68"></script>
 </body>
 </html>
