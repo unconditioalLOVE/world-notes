@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>WORLD NOTES</title>
-  <link rel="stylesheet" href="style.css?v=63" />
+  <link rel="stylesheet" href="style.css?v=64" />
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 </head>
 <body>
@@ -44,6 +44,13 @@
     <div id="map-mode-switch" class="seg" role="group" aria-label="地図モード">
       <button type="button" data-mode="geo" class="active" aria-pressed="true">地理</button>
       <button type="button" data-mode="history" aria-pressed="false">世界史</button>
+    </div>
+    <div id="global-search">
+      <button id="global-search-toggle" type="button" aria-label="検索" aria-expanded="false"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg></button>
+      <section id="global-search-panel" class="hidden" aria-label="メモ検索">
+        <div class="global-search-row"><input id="global-search-input" type="search" placeholder="ピン・メモを検索" autocomplete="off"/><button id="global-search-close" type="button" aria-label="閉じる">×</button></div>
+        <div id="global-search-results" aria-live="polite"></div>
+      </section>
     </div>
     <div id="edit-badge" class="hidden"><i></i><span>編集中</span></div>
     <div id="work-layer-badge" class="hidden" aria-label="作業中のレイヤー"><strong id="active-layer-name"></strong></div>
@@ -563,6 +570,7 @@
           <div id="quiz-actions" class="rk-submit">
             <div class="qz-buttons">
               <button id="btn-quiz-end" class="chip-btn" type="button">終了</button>
+              <button id="btn-quiz-next" class="primary-btn hidden" type="button">次の問題</button>
               <button id="btn-quiz-reveal" class="primary-btn" type="button">答えを見る</button>
             </div>
           </div>
@@ -572,14 +580,16 @@
     <!-- 地図形式クイズ用：フローティング操作バー（シートなし） -->
     <div id="quiz-float" class="hidden">
       <div id="quiz-float-answer" class="qz-answer hidden"></div>
+      <div id="quiz-float-table" class="hidden"></div>
       <div id="quiz-float-result" class="hidden">
         <div class="qz-buttons">
-          <button id="btn-quiz-ng-float" class="danger-btn" type="button">× 覚えていない</button>
-          <button id="btn-quiz-ok-float" class="primary-btn" type="button">○ 覚えた</button>
+          <button id="btn-quiz-ng-float" class="danger-btn" type="button">× わからなかった</button>
+          <button id="btn-quiz-ok-float" class="primary-btn" type="button">○ わかった</button>
         </div>
       </div>
       <div class="qz-buttons">
         <button id="btn-quiz-end-float" class="chip-btn" type="button">終了</button>
+        <button id="btn-quiz-next-float" class="primary-btn hidden" type="button">次の問題</button>
         <button id="btn-quiz-reveal-float" class="primary-btn" type="button">答えを見る</button>
       </div>
     </div>
@@ -666,6 +676,6 @@
   <div id="stamp-backdrop" class="hidden"></div>
   <div id="stamp-menu" class="hidden" role="listbox" aria-label="スタンプ一覧"></div>
   <script src="firebase-config.js"></script>
-  <script src="app.js?v=63"></script>
+  <script src="app.js?v=64"></script>
 </body>
 </html>

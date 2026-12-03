@@ -1396,3 +1396,20 @@ input[readonly], textarea[readonly] {
 #layer-list .layer-item.sys[data-sys="tropics"] .lname-static { font-size: 0; }
 #layer-list .layer-item.sys[data-sys="tropics"] .lname-static::after { content: '南北回帰線'; font-size: 11px; }
 #layer-list .layer-sep { display: block; clear: both; padding-top: 4px; }
+
+/* v64: independent map search and post-quiz ranking */
+#global-search { position:absolute; top:calc(10px + env(safe-area-inset-top)); right:12px; z-index:45; }
+#global-search-toggle { display:grid; place-items:center; width:42px; height:42px; border:0; border-radius:14px; background:#fff; color:#222; box-shadow:var(--shadow); cursor:pointer; margin-left:auto; }
+#global-search-panel { margin-top:8px; width:min(350px, calc(100vw - 24px)); background:#fff; color:#222; border-radius:16px; padding:12px; box-shadow:var(--shadow); }
+.global-search-row { display:flex; align-items:center; gap:8px; }
+#global-search-input { min-width:0; flex:1; font-size:16px; padding:9px; border:1px solid #ccc; border-radius:9px; }
+#global-search-close { border:0; background:transparent; font-size:25px; cursor:pointer; }
+#global-search-results { max-height:min(60vh, 480px); overflow:auto; overscroll-behavior:contain; padding-top:8px; }
+#global-search-results h3 { font-size:12px; color:#666; margin:12px 0 5px; }
+#global-search-results p { font-size:12px; color:#777; margin:5px 0; }
+.global-search-hit { display:block; width:100%; text-align:left; padding:10px 6px; background:none; border:0; border-bottom:1px solid #eee; color:inherit; cursor:pointer; }
+.global-search-hit strong,.global-search-hit span { display:block; overflow-wrap:anywhere; }
+.global-search-hit span { font-size:12px; color:#666; white-space:pre-wrap; max-height:4.5em; overflow:hidden; }
+#app.quiz-playing #global-search { display:none; }
+#quiz-float-table { max-height:min(32vh, 260px); overflow:auto; overscroll-behavior:contain; margin:6px 0 10px; }
+@media (min-width: 701px) { #app.panel-open #global-search { right:calc(var(--panel-w) + 12px); } }

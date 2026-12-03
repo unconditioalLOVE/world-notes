@@ -5,7 +5,7 @@
    * 定数
    * ======================================================= */
   const W = 1000;                       // 投影の基準サイズ（画面サイズに依存しない固定投影）
-  const BUILD = '2026-12-02-v63';
+  const BUILD = '2026-12-04-v64';
   const KEY = 'world-notes-v4';
   const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
   const TAP_DIST = 8;
@@ -4952,19 +4952,23 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     }
     st.qKey = st.qPool[st.qIdx].key;
     st.qRevealed = false;
+    st.qMarked = false;
     renderQuizQuestion();
   }
 
   function renderQuizQuestion() {
     const q = st.qPool[st.qIdx];
     if (!q) return;
+    $('btn-quiz-next')?.classList.add('hidden');
+    $('btn-quiz-next-float')?.classList.add('hidden');
+    $('quiz-float-table')?.classList.add('hidden');
     const ranks = (q.block && Array.isArray(q.block.ranks)) ? q.block.ranks : [];
     const sorted = [...ranks].sort((a, b) => (a.rank || 999) - (b.rank || 999)).slice(0, 10);
     // 表形式は統計と同じ10位まで、地図は11〜30位も含めた全件で相対階級
 
     if (st.qMode === 'map') {
       // 地図形式：数値表なし・シートなし。値の相対階級で色分け＋フローティングボタンのみ
-      try { applyQuizMapMode(ranks.concat((q.block && Array.isArray(q.block.tail)) ? q.block.tail : []), q.item.field); } catch (e) { console.warn(e); }   // 地図の相対階級は11〜30位（tail）も含めて決める
+      try { applyQuizMapMode(ranks.concat((q.block && Array.isArray(q.block.tail)) ? q.block.tail : []), q.item.field, 5); } catch (e) { console.warn(e); }   // 地図の相対階級は11〜30位（tail）も含めて決める
       const panel = $('quiz-panel');
       if (panel) panel.classList.add('hidden');
       const lab = $('quiz-map-label');   // 何の統計か（輸出量・埋蔵量など）を画面上部に出す
@@ -5208,7 +5212,8 @@ JSONのみで回答してください（説明文・コードブロックは禁�
 
   function quizMark(ok) {
     const key = st.qKey;
-    if (!key) return;
+    if (!key || st.qMarked) return;
+    st.qMarked = true;
     if (!ok) {
       if (!(state.quizReview || []).includes(key)) {
         state.quizReview = [...(state.quizReview || []), key];
@@ -5218,7 +5223,20 @@ JSONのみで回答してください（説明文・コードブロックは禁�
       state.quizReview = (state.quizReview || []).filter(k => k !== key);
       save();
     }
-    nextQuiz();
+    const q = st.qPool[st.qIdx];
+    if (st.qMode === 'map' && q) {
+      const ranks = [...(q.block.ranks || []), ...(q.block.tail || [])];
+      applyQuizMapMode(ranks, q.item.field, 30);
+      const rows = ranks.filter(r => r.rank >= 1 && r.rank <= 10).sort((a,b) => a.rank-b.rank).map(r => `<tr><td>${esc(String(r.rank))}</td><td>${esc(countryNameByKey(r.countryKey))}</td><td>${esc([r.value == null || r.value === '' ? '—' : rkNumText(String(r.value)),q.block.unit].filter(Boolean).join(' '))}</td></tr>`).join('');
+      const table = $('quiz-float-table');
+      table.innerHTML = `<table class="quiz-table"><thead><tr><th>順位</th><th>国</th><th>数値</th></tr></thead><tbody>${rows || '<tr><td colspan="3">データなし</td></tr>'}</tbody></table><p class="qz-source">${esc([q.block.year && `${q.block.year}年`,q.block.source && `出典: ${q.block.source}`].filter(Boolean).join(' ／ '))}</p>`;
+      table.classList.remove('hidden');
+      $('quiz-float-result').classList.add('hidden');
+      $('btn-quiz-next-float').classList.remove('hidden');
+    } else {
+      $('quiz-result').classList.add('hidden');
+      $('btn-quiz-next').classList.remove('hidden');
+    }
   }
 
   /* =========================================================
@@ -5328,6 +5346,58 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     nextPinQuiz();
   }
 
+  function bindGlobalSearch() {
+    const panel = $('global-search-panel'), input = $('global-search-input'), results = $('global-search-results'), toggle = $('global-search-toggle');
+    const close = () => { panel.classList.add('hidden'); toggle.setAttribute('aria-expanded','false'); input.blur(); };
+    const norm = v => String(v ?? '').normalize('NFKC').toLocaleLowerCase('ja').replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0)-96));
+    function update() {
+      results.replaceChildren();
+      const terms = norm(input.value).trim().split(/\s+/).filter(Boolean);
+      if (!terms.length) { results.textContent = '検索語を入力してください'; return; }
+      const matches = v => terms.every(t => norm(v).includes(t));
+      const groups = [[], [], []];
+      for (const p of visiblePins()) {
+        const title = pinTitle(p) || '（無題）', memo = pinMemo(p);
+        if (matches(pinTitle(p))) groups[0].push({title, text: memo, p});
+        if (matches(memo)) groups[1].push({title, text: memo, p});
+      }
+      const keys = new Set([...Object.keys(state.countries), ...(isHistory() ? Object.keys(geography().countries) : [])]);
+      for (const key of keys) {
+        const f = byKey.get(key); if (!f) continue;
+        const texts = (countryFor(key)?.blocks || []).filter(b => b.type === 'memo' && matches(b.text)).map(b => b.text);
+        if (texts.length) groups[2].push({title: f._name, text: texts.join(' / '), f});
+      }
+      ['ピンの名前','ピン内のメモ','国メモのメモ'].forEach((name,i) => {
+        const head = document.createElement('h3'); head.textContent = `${name}（${groups[i].length}）`; results.append(head);
+        if (!groups[i].length) { const empty = document.createElement('p'); empty.textContent = '該当なし'; results.append(empty); }
+        for (const item of groups[i]) {
+          const b = document.createElement('button'); b.type = 'button'; b.className = 'global-search-hit';
+          const title = document.createElement('strong'); title.textContent = item.title; b.append(title);
+          if (item.text) { const detail = document.createElement('span'); detail.textContent = item.text; b.append(detail); }
+          b.onclick = () => {
+            close();
+            if (item.p) { state.guides.pins = true; openPin(item.p); }
+            else openCountry(item.f);
+            requestAnimationFrame(() => {
+              const m = item.p ? projection([item.p.lon,item.p.lat]) : labelPoint(item.f);
+              if (!m || !m.every(Number.isFinite)) return;
+              const box = container.getBoundingClientRect(), r = $(state.panel + '-panel')?.getBoundingClientRect();
+              let w = sw, h = sh;
+              if (r && r.width >= box.width - 2) h = Math.max(100,r.top-box.top);
+              else if (r) w = Math.max(100,r.left-box.left);
+              const t = state.transform; t.k = state.k0 * (item.p ? 5 : 2); t.x = w/2-m[0]*t.k; t.y = h/2-m[1]*t.k; clampTf(); applyTf(); renderPins();
+            });
+          }; results.append(b);
+        }
+      });
+    }
+    toggle.onclick = () => { if (!panel.classList.contains('hidden')) return close(); panel.classList.remove('hidden'); toggle.setAttribute('aria-expanded','true'); update(); input.focus(); };
+    $('global-search-close').onclick = close;
+    input.addEventListener('input', update);
+    input.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
+    document.addEventListener('pointerdown', e => { if (!$('global-search').contains(e.target)) close(); });
+  }
+
   function bindQuiz() {
     $('btn-pq-start')?.addEventListener('click', () => startPinQuiz(false));
     $('btn-pq-review')?.addEventListener('click', () => startPinQuiz(true));
@@ -5350,6 +5420,8 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     $('btn-quiz-ok')?.addEventListener('click', () => quizMark(true));
     $('btn-quiz-ng')?.addEventListener('click', () => quizMark(false));
     // 地図形式フローティング
+    $('btn-quiz-next')?.addEventListener('click', nextQuiz);
+    $('btn-quiz-next-float')?.addEventListener('click', nextQuiz);
     $('btn-quiz-reveal-float')?.addEventListener('click', revealQuiz);
     $('btn-quiz-end-float')?.addEventListener('click', endQuizToHome);
     $('btn-quiz-ok-float')?.addEventListener('click', () => quizMark(true));
@@ -6506,6 +6578,7 @@ JSONのみで回答してください（説明文・コードブロックは禁�
     bindRank();
     bindStats();
     bindQuiz();
+    bindGlobalSearch();
 
     $('btn-close-note').onclick = () => closeMemo();
     $('note-text').addEventListener('input', () => {
