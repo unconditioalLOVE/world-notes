@@ -3984,7 +3984,6 @@ const card = h('article', { class: 'rk-card st-item', 'data-id': it.id },
 h('button', { class: 'st-open', type: 'button', onclick: () => openStatDetail(it.id) },
 h('strong', {}, it.name), it.categoryLabel ? h('small', {}, it.categoryLabel) : null, h('span', { class: 'st-chips' }, ...chips)));
 if (state.edit) card.append(h('div', { class: 'rk-actions' },
-...metrics.map(m => statButton(m.name + '・再取得', () => { st.itemId = it.id; st.metric = m.id; reopenStatAi(it.id, m.id); })),
 statButton('編集', () => openStatForm({ type: 'item', id: it.id })),
 statButton('削除', () => deleteStatItem(it.id), ' danger')));
 list.append(card);
@@ -4017,7 +4016,6 @@ if (!data[mid]) data[mid] = { unit: '', year: '', source: '', ranks: [] };
 st.metric = mid; save(); renderStatDetail();
 }));
 if (!shown.length && other) st.metric = '';
-if (state.edit && statBlock(id, st.metric)) tabs.append(statButton('AIで再取得', () => reopenStatAi(id, st.metric)));
 if (state.edit && statBlock(id, st.metric)) tabs.append(statButton('指標を削除', () => deleteStatMetric(id, st.metric), ' danger'));
 $('btn-add-stat-rank').disabled = !st.metric;
 $('stats-metric-bar').classList.toggle('hidden', !shown.length && !(other && state.edit));
@@ -4116,6 +4114,7 @@ field('数値', input('value', '例：214', 60))),
 h('p', { class: 'st-meta' }, `下の欄は「${metricLabel(st.metric)}」の全ての国に共通です。`),
 ...common());
 }
+if (f.type === 'item' && f.meta && f.id && statBlock(f.id, st.metric)) root.append(h('div', { class: 'rk-submit st-refetch' }, h('button', { class: 'chip-btn', type: 'button', onclick: () => { if (confirm('編集中の項目名・単位などの未保存の変更は破棄されます。AIでこの指標を再取得しますか？')) reopenStatAi(f.id, st.metric); } }, 'AIで再取得')));
 root.append(h('div', { class: 'rk-submit' },
 h('button', { class: 'primary-btn', type: 'button', id: 'st-save', onclick: submitStatForm }, isNew ? '登録する' : '変更を保存')));
 }
@@ -5303,7 +5302,7 @@ div.innerHTML = `
         <button class="eye ${layer.visible ? '' : 'off'}" data-act="eye" title="${layer.visible ? '非表示' : '表示'}" aria-label="表示切替">${layer.visible ? ICON.eye : ICON.eyeOff}</button>
         <div class="lbody">
           <div class="lname-static layer-title">${esc(layer.name)}</div>
-          ${active ? '<span class="layer-status">作業中</span>' : ''}${depth && folderById(layer.folderId)?.visible === false ? '<span class="layer-parent-off">フォルダ非表示</span>' : ''}
+          ${active ? '<span class="layer-status">作業中</span>' : ''}
           <div class="lmeta">塗り <b>${nFill}</b> ${isHistory() ? '' : `・ スタンプ <b>${layer.stamps.length}</b> `}・ 文字 <b>${layer.texts.length}</b> ・ メモ <b>${layer.notes.length}</b></div>
         </div>
         <div class="lactions edit-only">
@@ -6021,6 +6020,7 @@ return '';
 }
 function updateUI() {
 $("app").classList.toggle("work-mode", workMode);
+document.body.classList.toggle("wn-work-theme", workMode);
 const app = $('app');
 app.classList.toggle('history-mode', isHistory());
 $('map-mode-switch').querySelectorAll('button').forEach(b => {
