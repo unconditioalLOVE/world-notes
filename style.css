@@ -1728,3 +1728,15 @@ body.wn-work-theme #work-layer-badge #active-layer-name { color:#fff; }
 .mq-review-text { font-size: 13px; }
 #mq-play .qz-buttons button { min-width: 0; width: auto; }
 #quiz-review-list-view .rk-cats { padding-top: 0; }
+/* v89: shared quiz format selector and compact memo question sheet */
+#quiz-format-select .seg { width:100%; }
+#quiz-format-select .seg button { flex:1; min-width:0; padding:8px 3px; white-space:nowrap; }
+#pq-home > .memo-section { display:none; }
+#app.quiz-playing #quiz-format-select { display:none !important; }
+#quiz-panel:has(#mq-play:not(.hidden)) > .panel-header { display:none; }
+#mq-play > .memo-section { padding-top:12px; padding-bottom:12px; }
+#mq-play .st-chips { margin-top:0; }
+.mq-content { display:flex; flex-direction:column; gap:12px; margin-top:8px; }
+.mq-content .mq-text { margin:0; }
+.mq-chart { min-width:0; }
+.mq-chart .cv-svg { width:100%; height:auto; max-width:100%; }

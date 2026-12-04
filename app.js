@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const W = 1000;
-const BUILD = '2026-12-04-v88';
+const BUILD = '2026-12-04-v90';
 const KEY = 'world-notes-v4';
 const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
 const TAP_DIST = 8;
@@ -413,6 +413,7 @@ edit: false,
 rankings: {},
 stats: { items: {}, data: {} },
 quizReview: [],
+quizMissCounts: {},
 tool: 'draw',
 sub: 'pen',
 eraser: 'normal',
@@ -682,8 +683,16 @@ const STATS_KEY = 'world-notes-stats-v1';
 const QUIZ_REVIEW_KEY = 'world-notes-quiz-review-v1';
 const modeSignature = m => [m.pins, m.layers, m.folders.map(({ open, ...f }) => f), m.order,
 m.countries, m.guides, m.showRivers, m.showClimate];
-const signature = () => JSON.stringify([modeSignature(geography()), modeSignature(history()), state.rankings, state.stats, state.quizReview]);
-function fullPayload() { return {...notesPayload(), rankings: state.rankings, stats: state.stats, quizReview: state.quizReview || []}; }
+const signature = () => JSON.stringify([modeSignature(geography()), modeSignature(history()), state.rankings, state.stats, state.quizReview, state.quizMissCounts]);
+function fullPayload() { return {...notesPayload(), rankings: state.rankings, stats: state.stats, quizReview: state.quizReview || [], quizMissCounts: state.quizMissCounts || {}}; }
+function cleanQuizMissCounts(raw) {
+return Object.fromEntries(Object.entries(raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}).filter(([k,v]) => k && Number.isSafeInteger(v) && v > 0));
+}
+function recordQuizMiss(key) {
+const counts = state.quizMissCounts || {};
+const n = Object.hasOwn(counts,key) ? counts[key] : 0;
+state.quizMissCounts = {...counts, [key]: Math.min(Number.MAX_SAFE_INTEGER,n+1)};
+}
 function save() {
 clearTimeout(saveTimer); saveTimer = null;
 if (restoring || localReadFailed) return false;
@@ -752,6 +761,7 @@ try {
 const r = d.quizReview ?? JSON.parse(localStorage.getItem(QUIZ_REVIEW_KEY));
 state.quizReview = Array.isArray(r) ? r.filter(x => typeof x === 'string') : [];
 } catch { state.quizReview = []; }
+state.quizMissCounts = cleanQuizMissCounts(d.quizMissCounts);
 let seeded = false;
 if (firstStats) { seedInitialStats(); seeded = true; }
 else if ((state.stats.v || 0) < 2) {
@@ -5015,10 +5025,11 @@ const key = st.qKey;
 if (!key || st.qMarked) return;
 st.qMarked = true;
 if (!ok) {
+recordQuizMiss(key);
 if (!(state.quizReview || []).includes(key)) {
 state.quizReview = [...(state.quizReview || []), key];
-save();
 }
+save();
 } else {
 state.quizReview = (state.quizReview || []).filter(k => k !== key);
 save();
@@ -5065,7 +5076,7 @@ setPanel('quiz');
 updateUI();
 const n = pqCandidates(false).length;
 const nr = pqCandidates(true).length;
-$('pq-count').textContent = `出題可能: ${n} 問 ／ 要復習: ${nr} 問`;
+$('pq-count').textContent = ''; 
 showMemoQuizHome();
 }
 function startPinQuiz(reviewOnly) {
@@ -5138,7 +5149,7 @@ if (!id) return;
 const key = 'pin:' + id;
 const rv = state.quizReview || [];
 if (ok) state.quizReview = rv.filter(k => k !== key);
-else if (!rv.includes(key)) state.quizReview = [...rv, key];
+else { recordQuizMiss(key); if (!rv.includes(key)) state.quizReview = [...rv, key]; }
 save();
 nextPinQuiz();
 }
@@ -5200,19 +5211,20 @@ const out = [], hist = mode === 'history', own = hist ? history() : geography(),
 for (const p of own.pins.concat(other.pins.filter(p => p[hist ? 'inHistory' : 'inGeo']))) {
 const reflected = other.pins.includes(p), text = reflected ? p[hist ? 'h' : 'g'] : null;
 const name = String(text?.title ?? p.title ?? '').trim(), memo = String(text?.memo ?? p.memo ?? '').trim();
-if (name && memo) out.push({ key: `memo:${mode}:pin:${p.id}`, name, memo, kind: '都市', mode });
+if (name && memo) out.push({ key: `memo:${mode}:pin:${p.id}`, name, memo, kind: '都市', mode, pin:p });
 }
 const keys = new Set([...Object.keys(own.countries || {}), ...(hist ? Object.keys(other.countries || {}) : [])]);
 for (const key of keys) {
 if (!byKey.has(key)) continue;
 const entry = own.countries[key] || (hist ? other.countries[key] : undefined);
 const memo = (entry?.blocks || []).filter(b => b.type === 'memo' && String(b.text || '').trim()).map(b => b.text.trim()).join('\n\n');
-if (memo) out.push({ key: `memo:${mode}:country:${key}`, name: countryNameByKey(key), memo, kind: '国', mode });
+const blocks = (entry?.blocks || []).filter(cvHasContent).slice().sort((a,b)=>a.y-b.y || a.x-b.x);
+if (blocks.length) out.push({ key: `memo:${mode}:country:${key}`, name: countryNameByKey(key), memo, blocks, countryKey:key, kind: '国', mode });
 }
 return reviewOnly ? out.filter(q => (state.quizReview || []).includes(q.key)) : out;
 }
 function hideMemoQuizHome() {
-for (const id of ['mq-home','quiz-review-menu']) $(id).classList.add('hidden');
+for (const id of ['mq-home','quiz-review-menu','quiz-format-select']) $(id).classList.add('hidden');
 }
 function resetMemoQuizViews() {
 st.memoQuiz = false; st.mq = null;
@@ -5220,8 +5232,42 @@ hideMemoQuizHome();
 for (const id of ['mq-play','quiz-review-list-view']) $(id).classList.add('hidden');
 }
 function showMemoQuizHome() {
-$('mq-home').classList.remove('hidden'); $('quiz-review-menu').classList.remove('hidden');
-$('mq-count').textContent = `出題可能: ${memoQuizCandidates(false).length} 問 ／ 要復習: ${memoQuizCandidates(true).length} 問`;
+const hist = isHistory();
+if (hist && st.qMode === 'table') st.qMode = 'map';
+$('quiz-format-select').classList.remove('hidden'); $('quiz-review-menu').classList.remove('hidden');
+$('quiz-mode-tabs').querySelectorAll('button').forEach(b => {
+ b.classList.toggle('hidden', hist && b.dataset.qmode === 'table');
+ b.classList.toggle('active', b.dataset.qmode === st.qMode);
+});
+const memo = st.qMode === 'memo';
+$('mq-home').classList.toggle('hidden', !memo);
+$('quiz-home').classList.toggle('hidden', memo || hist);
+$('pq-home').classList.toggle('hidden', memo || !hist);
+const candidates = memo ? memoQuizCandidates : hist ? pqCandidates : quizCandidates;
+$('quiz-stats-count').textContent = `出題可能: ${candidates(false).length} 問 ／ 要復習: ${candidates(true).length} 問`;
+}
+function renderMemoQuestion(root, q) {
+root.replaceChildren();
+if (!q.blocks) { root.append(h('p',{class:'mq-text'},q.memo)); return; }
+for (const b of q.blocks) {
+ if (b.type === 'memo') { root.append(h('p',{class:'mq-text'},b.text)); continue; }
+ const w = Math.max(280,b.w), block = {...b,w};
+ const chart = h('div',{class:'mq-chart'});
+ chart.innerHTML = chartSVG(block,w,Math.max(b.h,cvMinH(block)));
+ root.append(chart);
+}
+}
+function focusMemoQuestion(q) {
+const m = q.pin ? projection([q.pin.lon,q.pin.lat]) : labelPoint(byKey.get(q.countryKey));
+if (!m || !m.every(Number.isFinite)) return;
+const box = container.getBoundingClientRect(), r = $('quiz-panel').getBoundingClientRect();
+let w = sw, h = sh;
+if (r.width >= box.width - 2) h = Math.max(100,r.top-box.top);
+else w = Math.max(100,r.left-box.left);
+const t = state.transform;
+t.k = state.k0 * (q.pin ? 5 : 2);
+t.x = w/2-m[0]*t.k; t.y = h/2-m[1]*t.k;
+clampTf(); applyTf(); renderPins();
 }
 function startMemoQuiz(reviewOnly) {
 const pool = memoQuizCandidates(reviewOnly);
@@ -5236,7 +5282,7 @@ function nextMemoQuiz() {
 const q = st.mq.pool[++st.mq.idx];
 if (!q) { showToast('一通り出題しました'); openQuizPanel(); return; }
 st.mq.revealed = false;
-$('mq-kind').textContent = q.kind; $('mq-text').textContent = q.memo;
+$('mq-kind').textContent = q.kind; renderMemoQuestion($('mq-text'),q);
 $('mq-answer').textContent = ''; $('mq-answer').classList.add('hidden'); $('mq-result').classList.add('hidden');
 $('btn-mq-reveal').classList.remove('hidden'); $('quiz-body').scrollTop = 0;
 }
@@ -5244,10 +5290,12 @@ function revealMemoQuiz() {
 if (!st.memoQuiz || st.mq.revealed) return;
 st.mq.revealed = true; $('mq-answer').textContent = st.mq.pool[st.mq.idx].name;
 $('mq-answer').classList.remove('hidden'); $('mq-result').classList.remove('hidden'); $('btn-mq-reveal').classList.add('hidden');
+focusMemoQuestion(st.mq.pool[st.mq.idx]);
 }
 function markMemoQuiz(ok) {
 if (!st.memoQuiz || !st.mq.revealed) return;
 const key = st.mq.pool[st.mq.idx].key, rv = state.quizReview || [];
+if (!ok) recordQuizMiss(key);
 state.quizReview = ok ? rv.filter(k => k !== key) : [...new Set([...rv, key])];
 save(); nextMemoQuiz();
 }
@@ -5277,8 +5325,9 @@ const list = $('quiz-review-list'); list.replaceChildren();
 const rows = all.filter(q => st.reviewTab === 'all' || st.reviewTab === q.group);
 if (!rows.length) list.append(h('p',{class:'rk-empty'},'要復習の問題はありません。'));
 for (const q of rows) {
-const card = h('article',{class:'rk-card st-item'},h('div',{class:'st-open'},h('strong',{},q.name),h('div',{class:'st-chips'},h('span',{},q.group),h('span',{},q.kind),q.mode ? h('span',{},q.mode === 'history' ? '世界史' : '地理') : null)));
-if (q.memo) card.append(h('p',{class:'mq-review-text'},q.memo));
+const card = h('article',{class:'rk-card st-item'},h('div',{class:'st-open'},h('strong',{},q.name),h('div',{class:'st-chips'},h('span',{},q.group),h('span',{},q.kind),state.quizMissCounts[q.key] > 0 ? h('span',{},`わからなかった ${state.quizMissCounts[q.key]}回`) : null,q.mode ? h('span',{},q.mode === 'history' ? '世界史' : '地理') : null)));
+if (q.blocks) { const content = h('div',{class:'mq-content'}); renderMemoQuestion(content,q); card.append(content); }
+else if (q.memo) card.append(h('p',{class:'mq-review-text'},q.memo));
 card.append(h('div',{class:'rk-actions'},statButton('要復習から解除',()=>{state.quizReview=(state.quizReview||[]).filter(k=>k!==q.key);save();renderReviewList();})));
 list.append(card);
 }
@@ -5305,7 +5354,7 @@ $('quiz-mode-tabs')?.addEventListener('click', ev => {
 const b = ev.target.closest('button[data-qmode]');
 if (!b) return;
 st.qMode = b.dataset.qmode;
-$('quiz-mode-tabs').querySelectorAll('button').forEach(x => x.classList.toggle('active', x === b));
+showMemoQuizHome();
 });
 $('btn-quiz-start')?.addEventListener('click', () => startQuiz(false));
 $('btn-quiz-review')?.addEventListener('click', () => startQuiz(true));
@@ -6441,7 +6490,7 @@ if (btn.disabled) return;
 btn.disabled = true;
 try {
 save();
-const backup = { ...notesPayload(), rankings: state.rankings, stats: state.stats, quizReview: state.quizReview };
+const backup = fullPayload();
 const plain = new Blob([JSON.stringify(backup)], { type: 'application/json' });
 let blob = plain, ext = '.json';
 if (typeof CompressionStream === 'function' && typeof DecompressionStream === 'function') {
@@ -6540,7 +6589,7 @@ const modeHasData = m => m.pins.length || Object.keys(m.countries).length || m.f
 const hasLocalData = () => lsGet('wn-pristine','0') !== '1' && (dirty() || !!lsGetSafe(KEY) || modeHasData(geography()) || modeHasData(history()) || Object.values(state.rankings).some(e => e.items.length));
 function comparableSnapshot(d) {
 const clean=(x,path=[])=>{if(Array.isArray(x))return x.map((v)=>clean(v,path));if(x&&typeof x==='object'){const o={};for(const k of Object.keys(x).sort()){if(k==='_bb'||(k==='open'&&path.at(-1)==='folders'))continue;o[k]=clean(x[k],[...path,k]);}return o;}return x;};
-return JSON.stringify(clean(d));
+return JSON.stringify(clean({...d, quizMissCounts:cleanQuizMissCounts(d.quizMissCounts)}));
 }
 function snapshotSummary(d){return `地理：国メモ ${Object.keys(d.countries||{}).length}か国・ピン ${(d.pins||[]).length}・レイヤー ${(d.layers||[]).length} ／ 世界史：国メモ ${Object.keys(d.history?.countries||{}).length}か国・ピン ${(d.history?.pins||[]).length}・レイヤー ${(d.history?.layers||[]).length}`;}
 function offerSyncChoice(h,d,message){sync.conflict=true;sync.choice={rev:h?.rev||0,local:snapshotSummary(fullPayload()),cloud:d?snapshotSummary(d)+' ／ 保存 '+new Date(h.at||h.rev).toLocaleString('ja-JP'):'クラウドに保存なし',localSig:signature()};setSyncStatus('conflict',message);}
@@ -6654,7 +6703,7 @@ localStorage.setItem(KEY,JSON.stringify(d));
 localReadFailed=false;
 state.selectedPinId=null;state.selectedCountryKey=null;state.selectedNoteId=null;
 if(['pin','country','note'].includes(state.panel))setPanel(null);
-applyAllData(d); state.rankings=cleanRankings(d.rankings); state.stats=cleanStats(d.stats); ensureStatsV3(); state.quizReview=Array.isArray(d.quizReview)?d.quizReview:[];
+applyAllData(d); state.rankings=cleanRankings(d.rankings); state.stats=cleanStats(d.stats); ensureStatsV3(); state.quizReview=Array.isArray(d.quizReview)?d.quizReview:[]; state.quizMissCounts=cleanQuizMissCounts(d.quizMissCounts);
 saved=signature(); sync.rev=h.rev; sync.lastN=h.n;
 localStorage.setItem('wn-sync-rev',String(h.rev));localStorage.setItem('wn-sync-dirty','0');localStorage.setItem('wn-pristine','0');
 lsSet('wn-overwrite-at:'+sync.user.uid,h.at||0);

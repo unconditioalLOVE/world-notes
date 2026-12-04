@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>WORLD NOTES</title>
-  <link rel="stylesheet" href="style.css?v=88" />
+  <link rel="stylesheet" href="style.css?v=90" />
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 </head>
 <body>
@@ -547,6 +547,15 @@
         </button>
       </div>
       <div class="panel-body" id="quiz-body">
+        <div id="quiz-format-select" class="memo-section">
+          <label>出題の形式</label>
+          <div class="seg flex1" id="quiz-mode-tabs">
+            <button type="button" data-qmode="map">地図形式</button>
+            <button type="button" data-qmode="table" class="active">表形式</button>
+            <button type="button" data-qmode="memo">メモ形式</button>
+          </div>
+          <p id="quiz-stats-count" class="note"></p>
+        </div>
         <div id="pq-home" class="hidden">
           <div class="memo-section">
             <label>地名クイズ（世界史）</label>
@@ -559,14 +568,6 @@
           </div>
         </div>
         <div id="quiz-home">
-          <div class="memo-section">
-            <label>出題の形式</label>
-            <div class="seg flex1" id="quiz-mode-tabs">
-              <button type="button" data-qmode="map">地図形式</button>
-              <button type="button" data-qmode="table" class="active">表形式</button>
-            </div>
-            <p id="quiz-stats-count" class="note"></p>
-          </div>
           <div class="rk-submit">
             <button id="btn-quiz-start" class="primary-btn" type="button">クイズを始める</button>
             <button id="btn-quiz-review" class="chip-btn st-wide" type="button">要復習から出題</button>
@@ -574,7 +575,7 @@
           </div>
         </div>
         <div id="mq-home" class="hidden">
-          <div class="memo-section"><label>メモクイズ</label><p id="mq-count" class="note"></p></div>
+          
           <div class="rk-submit">
             <button id="btn-mq-start" class="primary-btn" type="button">クイズを始める</button>
             <button id="btn-mq-review" class="chip-btn st-wide" type="button">要復習から出題</button>
@@ -583,7 +584,7 @@
         </div>
         <div id="quiz-review-menu" class="rk-submit hidden"><button id="btn-review-list" class="chip-btn st-wide" type="button">要復習の確認</button></div>
         <div id="mq-play" class="hidden">
-          <div class="memo-section"><div class="st-chips"><span id="mq-kind"></span></div><p id="mq-text" class="mq-text"></p></div>
+          <div class="memo-section"><div class="st-chips"><span id="mq-kind"></span></div><div id="mq-text" class="mq-content"></div></div>
           <div class="rk-submit">
             <p id="mq-answer" class="qz-answer hidden"></p>
             <div id="mq-result" class="qz-buttons hidden"><button id="btn-mq-ng" class="danger-btn" type="button">× わからなかった</button><button id="btn-mq-ok" class="primary-btn" type="button">○ わかった</button></div>
@@ -718,6 +719,6 @@
   <div id="stamp-backdrop" class="hidden"></div>
   <div id="stamp-menu" class="hidden" role="listbox" aria-label="スタンプ一覧"></div>
   <script src="firebase-config.js"></script>
-  <script src="app.js?v=88"></script>
+  <script src="app.js?v=90"></script>
 </body>
 </html>
