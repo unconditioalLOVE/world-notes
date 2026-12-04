@@ -1718,3 +1718,13 @@ body.wn-work-theme #work-layer-badge #active-layer-name { color:#fff; }
 .sync-details { margin-top:14px; font-size:13px; }
 .sync-details summary { cursor:pointer; padding:8px 0; }
 #sync-account button:disabled { opacity:.5; }
+
+/* v88: memo quiz and review list share the statistics panel components */
+#mq-home .memo-section { border-top: 1px solid var(--line, #ddd); }
+#quiz-review-menu { padding-top: 0; }
+#quiz-review-menu .st-wide { margin-top: 0; }
+.mq-text, .mq-review-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; margin: 10px 0 0; }
+.mq-text { font-size: 15px; }
+.mq-review-text { font-size: 13px; }
+#mq-play .qz-buttons button { min-width: 0; width: auto; }
+#quiz-review-list-view .rk-cats { padding-top: 0; }

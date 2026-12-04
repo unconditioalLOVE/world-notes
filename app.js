@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const W = 1000;
-const BUILD = '2026-12-04-v87';
+const BUILD = '2026-12-04-v88';
 const KEY = 'world-notes-v4';
 const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
 const TAP_DIST = 8;
@@ -2607,13 +2607,13 @@ state.panel = name;
 ['layer', 'pin', 'country', 'note', 'sync', 'stats', 'quiz'].forEach(n => {
 const el = $(n + '-panel');
 if (!el) return;
-if (n === 'quiz' && st && st.quizPlaying && (st.qMode === 'map' || st.pinQuiz)) {
+if (n === 'quiz' && st && st.quizPlaying && ((st.qMode === 'map' && !st.memoQuiz) || st.pinQuiz)) {
 el.classList.add('hidden');
 return;
 }
 el.classList.toggle('hidden', n !== name);
 });
-const panelOpen = !!name && !(st && st.quizPlaying && (st.qMode === 'map' || st.pinQuiz));
+const panelOpen = !!name && !(st && st.quizPlaying && ((st.qMode === 'map' && !st.memoQuiz) || st.pinQuiz));
 $('app').classList.toggle('panel-open', panelOpen);
 $('app').classList.toggle('country-open', name === 'country');
 $('btn-layers').classList.toggle('active', name === 'layer');
@@ -4676,6 +4676,7 @@ out.push({ key, statId: sid, metric: m.id, item: it, block });
 return out;
 }
 function openQuizPanel() {
+resetMemoQuizViews();
 if (isHistory()) { openPinQuizPanel(); return; }
 $('pq-home')?.classList.add('hidden');
 closeMemo();
@@ -4688,10 +4689,12 @@ $('btn-close-quiz')?.classList.remove('hidden');
 setPanel('quiz');
 updateUI();
 const n = quizCandidates(false).length;
-const nr = (state.quizReview || []).filter(k => !k.startsWith('pin:')).length;
+const nr = quizCandidates(true).length;
 $('quiz-stats-count').textContent = `出題可能: ${n} 問 ／ 要復習: ${nr} 問`;
+showMemoQuizHome();
 }
 function closeQuizPanel() {
+resetMemoQuizViews();
 pqClear();
 clearQuizMapMode();
 setQuizPlaying(false);
@@ -4709,7 +4712,7 @@ if (!on) app.classList.remove('quiz-map-mode');
 const dock = $('dock');
 if (dock) dock.classList.toggle('hidden', !!on);
 const closeBtn = $('btn-close-quiz');
-if (closeBtn) closeBtn.classList.toggle('hidden', !!on && st.qMode === 'table');
+if (closeBtn) closeBtn.classList.toggle('hidden', !!on && (st.qMode === 'table' || st.memoQuiz));
 if (!on) {
 $('quiz-float')?.classList.add('hidden');
 }
@@ -4729,6 +4732,7 @@ st.qIdx = -1;
 st.quizPlaying = true;
 $('app')?.classList.add('quiz-playing');
 $('dock')?.classList.add('hidden');
+hideMemoQuizHome();
 $('quiz-home')?.classList.add('hidden');
 if (st.qMode === 'map') {
 $('quiz-panel')?.classList.add('hidden');
@@ -5048,6 +5052,7 @@ $('pq-float')?.classList.add('hidden');
 if (was && dataReady) { svgLines.select('.rivers').classed('off', !state.showRivers); renderPins(); }
 }
 function openPinQuizPanel() {
+resetMemoQuizViews();
 closeMemo();
 pqClear();
 setQuizPlaying(false);
@@ -5061,6 +5066,7 @@ updateUI();
 const n = pqCandidates(false).length;
 const nr = pqCandidates(true).length;
 $('pq-count').textContent = `出題可能: ${n} 問 ／ 要復習: ${nr} 問`;
+showMemoQuizHome();
 }
 function startPinQuiz(reviewOnly) {
 const pool = pqCandidates(!!reviewOnly);
@@ -5072,6 +5078,7 @@ for (let i = pool.length - 1; i > 0; i--) {
 const j = Math.floor(Math.random() * (i + 1));
 [pool[i], pool[j]] = [pool[j], pool[i]];
 }
+hideMemoQuizHome();
 st.pq = { pool, idx: -1 };
 st.pinQuiz = true;
 setQuizPlaying(true);
@@ -5188,7 +5195,104 @@ input.addEventListener('input', update); $('search-kind').onchange=update;
 input.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
 document.addEventListener('pointerdown', e => { if (!$('global-search').contains(e.target)) close(); });
 }
+function memoQuizCandidates(reviewOnly, mode = state.mode) {
+const out = [], hist = mode === 'history', own = hist ? history() : geography(), other = hist ? geography() : history();
+for (const p of own.pins.concat(other.pins.filter(p => p[hist ? 'inHistory' : 'inGeo']))) {
+const reflected = other.pins.includes(p), text = reflected ? p[hist ? 'h' : 'g'] : null;
+const name = String(text?.title ?? p.title ?? '').trim(), memo = String(text?.memo ?? p.memo ?? '').trim();
+if (name && memo) out.push({ key: `memo:${mode}:pin:${p.id}`, name, memo, kind: '都市', mode });
+}
+const keys = new Set([...Object.keys(own.countries || {}), ...(hist ? Object.keys(other.countries || {}) : [])]);
+for (const key of keys) {
+if (!byKey.has(key)) continue;
+const entry = own.countries[key] || (hist ? other.countries[key] : undefined);
+const memo = (entry?.blocks || []).filter(b => b.type === 'memo' && String(b.text || '').trim()).map(b => b.text.trim()).join('\n\n');
+if (memo) out.push({ key: `memo:${mode}:country:${key}`, name: countryNameByKey(key), memo, kind: '国', mode });
+}
+return reviewOnly ? out.filter(q => (state.quizReview || []).includes(q.key)) : out;
+}
+function hideMemoQuizHome() {
+for (const id of ['mq-home','quiz-review-menu']) $(id).classList.add('hidden');
+}
+function resetMemoQuizViews() {
+st.memoQuiz = false; st.mq = null;
+hideMemoQuizHome();
+for (const id of ['mq-play','quiz-review-list-view']) $(id).classList.add('hidden');
+}
+function showMemoQuizHome() {
+$('mq-home').classList.remove('hidden'); $('quiz-review-menu').classList.remove('hidden');
+$('mq-count').textContent = `出題可能: ${memoQuizCandidates(false).length} 問 ／ 要復習: ${memoQuizCandidates(true).length} 問`;
+}
+function startMemoQuiz(reviewOnly) {
+const pool = memoQuizCandidates(reviewOnly);
+if (!pool.length) { showToast(reviewOnly ? '要復習の問題がありません' : '名前とメモがある国・都市がありません'); return; }
+for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+st.memoQuiz = true; st.mq = {pool, idx: -1, revealed: false};
+for (const id of ['quiz-home','pq-home','quiz-play']) $(id).classList.add('hidden');
+hideMemoQuizHome(); $('mq-play').classList.remove('hidden');
+setQuizPlaying(true); setPanel('quiz'); nextMemoQuiz();
+}
+function nextMemoQuiz() {
+const q = st.mq.pool[++st.mq.idx];
+if (!q) { showToast('一通り出題しました'); openQuizPanel(); return; }
+st.mq.revealed = false;
+$('mq-kind').textContent = q.kind; $('mq-text').textContent = q.memo;
+$('mq-answer').textContent = ''; $('mq-answer').classList.add('hidden'); $('mq-result').classList.add('hidden');
+$('btn-mq-reveal').classList.remove('hidden'); $('quiz-body').scrollTop = 0;
+}
+function revealMemoQuiz() {
+if (!st.memoQuiz || st.mq.revealed) return;
+st.mq.revealed = true; $('mq-answer').textContent = st.mq.pool[st.mq.idx].name;
+$('mq-answer').classList.remove('hidden'); $('mq-result').classList.remove('hidden'); $('btn-mq-reveal').classList.add('hidden');
+}
+function markMemoQuiz(ok) {
+if (!st.memoQuiz || !st.mq.revealed) return;
+const key = st.mq.pool[st.mq.idx].key, rv = state.quizReview || [];
+state.quizReview = ok ? rv.filter(k => k !== key) : [...new Set([...rv, key])];
+save(); nextMemoQuiz();
+}
+function reviewGroups() {
+const hist = history(), geo = geography(), rv = state.quizReview || [];
+const pins = hist.pins.concat(geo.pins.filter(p => p.inHistory)).map(p => {
+const text = geo.pins.includes(p) ? p.h : null;
+return {key:pqKey(p), name:String(text?.title ?? p.title ?? '').trim(), kind:'都市', memo:text?.memo ?? p.memo ?? '', mode:'history'};
+}).filter(q => q.name && rv.includes(q.key));
+return [
+{ label: '世界統計', rows: quizCandidates(true).map(q => ({key:q.key, name:q.item.name, kind:metricLabel(q.metric), memo:FIELD_JA[q.item.field] || ''})) },
+{ label: '地名', rows: pins },
+{ label: 'メモ', rows: [...memoQuizCandidates(true,'geo'), ...memoQuizCandidates(true,'history')] }
+];
+}
+function openReviewList() {
+for (const id of ['quiz-home','pq-home']) $(id).classList.add('hidden');
+hideMemoQuizHome(); $('quiz-review-list-view').classList.remove('hidden'); st.reviewTab = 'all'; renderReviewList(); $('quiz-body').scrollTop = 0;
+}
+function renderReviewList() {
+const groups = reviewGroups(), all = groups.flatMap(g => g.rows.map(q => ({...q, group:g.label})));
+const tabs = $('quiz-review-tabs'); tabs.replaceChildren();
+for (const g of [{label:'すべて', key:'all', rows:all}, ...groups.map(g => ({...g,key:g.label}))]) {
+tabs.append(h('button',{type:'button',class:st.reviewTab === g.key ? 'active' : '',onclick:()=>{st.reviewTab=g.key;renderReviewList();}},`${g.label} (${g.rows.length})`));
+}
+const list = $('quiz-review-list'); list.replaceChildren();
+const rows = all.filter(q => st.reviewTab === 'all' || st.reviewTab === q.group);
+if (!rows.length) list.append(h('p',{class:'rk-empty'},'要復習の問題はありません。'));
+for (const q of rows) {
+const card = h('article',{class:'rk-card st-item'},h('div',{class:'st-open'},h('strong',{},q.name),h('div',{class:'st-chips'},h('span',{},q.group),h('span',{},q.kind),q.mode ? h('span',{},q.mode === 'history' ? '世界史' : '地理') : null)));
+if (q.memo) card.append(h('p',{class:'mq-review-text'},q.memo));
+card.append(h('div',{class:'rk-actions'},statButton('要復習から解除',()=>{state.quizReview=(state.quizReview||[]).filter(k=>k!==q.key);save();renderReviewList();})));
+list.append(card);
+}
+}
 function bindQuiz() {
+$('btn-mq-start').onclick = () => startMemoQuiz(false);
+$('btn-mq-review').onclick = () => startMemoQuiz(true);
+$('btn-mq-reveal').onclick = revealMemoQuiz;
+$('btn-mq-ok').onclick = () => markMemoQuiz(true);
+$('btn-mq-ng').onclick = () => markMemoQuiz(false);
+$('btn-mq-end').onclick = openQuizPanel;
+$('btn-review-list').onclick = openReviewList;
+$('btn-review-back').onclick = openQuizPanel;
+
 $('btn-pq-start')?.addEventListener('click', () => startPinQuiz(false));
 $('btn-pq-review')?.addEventListener('click', () => startPinQuiz(true));
 $('btn-pq-reveal')?.addEventListener('click', revealPinQuiz);

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>WORLD NOTES</title>
-  <link rel="stylesheet" href="style.css?v=87" />
+  <link rel="stylesheet" href="style.css?v=88" />
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 </head>
 <body>
@@ -573,6 +573,28 @@
             <p class="note">世界統計に登録されているデータから出題します。</p>
           </div>
         </div>
+        <div id="mq-home" class="hidden">
+          <div class="memo-section"><label>メモクイズ</label><p id="mq-count" class="note"></p></div>
+          <div class="rk-submit">
+            <button id="btn-mq-start" class="primary-btn" type="button">クイズを始める</button>
+            <button id="btn-mq-review" class="chip-btn st-wide" type="button">要復習から出題</button>
+            <p class="note">国と都市のメモからランダムに出題します。</p>
+          </div>
+        </div>
+        <div id="quiz-review-menu" class="rk-submit hidden"><button id="btn-review-list" class="chip-btn st-wide" type="button">要復習の確認</button></div>
+        <div id="mq-play" class="hidden">
+          <div class="memo-section"><div class="st-chips"><span id="mq-kind"></span></div><p id="mq-text" class="mq-text"></p></div>
+          <div class="rk-submit">
+            <p id="mq-answer" class="qz-answer hidden"></p>
+            <div id="mq-result" class="qz-buttons hidden"><button id="btn-mq-ng" class="danger-btn" type="button">× わからなかった</button><button id="btn-mq-ok" class="primary-btn" type="button">○ わかった</button></div>
+            <div class="qz-buttons"><button id="btn-mq-end" class="chip-btn" type="button">終了</button><button id="btn-mq-reveal" class="primary-btn" type="button">答えを見る</button></div>
+          </div>
+        </div>
+        <div id="quiz-review-list-view" class="hidden">
+          <div class="cv-edhead"><strong>要復習の確認</strong><button id="btn-review-back" class="chip-btn" type="button">一覧に戻る</button></div>
+          <div class="st-tabs"><div id="quiz-review-tabs" class="seg"></div></div>
+          <div id="quiz-review-list" class="rk-cats"></div>
+        </div>
         <div id="quiz-play" class="hidden">
           <div class="memo-section" id="quiz-question">
             <div class="st-chips"><span id="quiz-field"></span><span id="quiz-metric"></span></div>
@@ -696,6 +718,6 @@
   <div id="stamp-backdrop" class="hidden"></div>
   <div id="stamp-menu" class="hidden" role="listbox" aria-label="スタンプ一覧"></div>
   <script src="firebase-config.js"></script>
-  <script src="app.js?v=87"></script>
+  <script src="app.js?v=88"></script>
 </body>
 </html>
