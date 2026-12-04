@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const W = 1000;
-const BUILD = '2026-12-04-v75';
+const BUILD = '2026-12-04-v78';
 const KEY = 'world-notes-v4';
 const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
 const TAP_DIST = 8;
@@ -423,7 +423,7 @@ viewTarget: 'pin',
 color: '#1a1a1a',
 fillColor: FILL_DEFAULT,
 pattern: 'diag',
-sizeT: { pen: 66, text: 68, stamp: 70 },
+sizeT: { pen: 66, eraser: 66, text: 68, stamp: 70 },
 stamp: 'rice',
 stampCat: 'agri',
 stampPicked: false,
@@ -531,9 +531,9 @@ const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const stampDef = () => STAMP_BY[state.stamp] || STAMPS[0];
-const sizeKey = () => (state.sub === 'text' ? 'text' : 'pen');
+const sizeKey = () => (state.sub === 'text' ? 'text' : state.sub === 'eraser' ? 'eraser' : 'pen');
 const stampSizeVal = () => STAMP_SIZES[state.stampSize] || STAMP_SIZES.M;
-const sizeVal = key => { const r = SIZE[key]; return r.min * Math.pow(r.max / r.min, state.sizeT[key] / 100); };
+const sizeVal = key => { const r = SIZE[key === "eraser" ? "pen" : key]; return r.min * Math.pow(r.max / r.min, state.sizeT[key] / 100); };
 const lassoActive = () => state.sub === 'lasso' || (state.sub === 'stamp' && stampLasso(stampDef()) && state.stampMode === 'lasso');
 const needTarget = () => lassoActive() && state.lassoScope === 'country';
 function showToast(msg) {
@@ -546,7 +546,7 @@ showToast._t = setTimeout(() => t.classList.add('hidden'), 2400);
 const sync = { on: false, user: null, db: null, auth: null, ref: null, rev: 0, lastN: 0, timer: null, busy: false, pulling: false, ver: 0, status: 'signedout', extra: '' };
 let saveTimer = null;
 let restoring = false;
-function saveSoon() { clearTimeout(saveTimer); saveTimer = setTimeout(save, 300); }
+function saveSoon() { setLocalStatus("未保存の変更あり"); clearTimeout(saveTimer); saveTimer = setTimeout(save, 300); }
 function blankLayer(name) {
 return { id: 'L' + uid(), name, visible: true, strokes: [], fills: [], stamps: [], texts: [], notes: [], folderId: null };
 }
@@ -692,8 +692,9 @@ localStorage.setItem(STATS_KEY, JSON.stringify(state.stats));
 localStorage.setItem(QUIZ_REVIEW_KEY, JSON.stringify(state.quizReview || []));
 const now = signature();
 if (now !== saved) { saved = now; markDirty(); }
+setLocalStatus("端末に保存済み " + new Date().toTimeString().slice(0,5));
 } catch {
-showToast('保存に失敗しました（容量不足の可能性）');
+setLocalStatus('端末への保存に失敗'); showToast('保存に失敗しました（容量不足の可能性）');
 }
 }
 function migrateOld(d) {
@@ -1187,7 +1188,7 @@ const pinShape = kind => (kind === 'capital'
 function renderPins() {
 const root = svgPins.select('g.pins');
 if (root.empty()) return;
-const sel = root.selectAll('g.pin').data(visiblePins(), d => d.id);
+const sel = root.selectAll('g.pin').data(visiblePins().filter(p=>pinFilter==='all'||(pinFilter==='memo')===!!String(pinMemo(p)).trim()), d => d.id);
 sel.exit().remove();
 const all = sel.enter().append('g').merge(sel);
 all.attr('class', d => `pin kind-${pinKind(d) || 'normal'}${state.pqId && d.id === state.pqId ? ' pq-target' : ''}${String(pinMemo(d)).trim() ? ' has-pin-memo' : ''}`);
@@ -1820,7 +1821,7 @@ return [clamp(p[0], 0.0001, W - 0.0001), clamp(p[1], 0.0001, W - 0.0001)];
 function startStroke(sx, sy) {
 if (!drawable()) return false;
 const eraser = state.sub === 'eraser';
-const w = sizeVal('pen');
+const w = sizeVal(eraser ? 'eraser' : 'pen');
 cur = {
 type: eraser ? 'eraser' : 'pen',
 color: state.color,
@@ -3259,7 +3260,7 @@ if (need > b.h) cvGrow(b, need);
 refresh(); cvCommit();
 };
 const text = (value, placeholder, max, oninput, extra) => h('input', { type: 'text', value, placeholder, maxlength: max, 'aria-label': placeholder, ...(extra || {}), oninput: ev => { oninput(ev.target.value); changed(); } });
-const color = (value, oninput) => h('input', { type: 'color', value, title: '色', 'aria-label': '色', oninput: ev => { oninput(ev.target.value); changed(); } });
+const color = (value, oninput) => { const input=h('input', {type:'color',value,title:'色','aria-label':'色',oninput:ev=>{oninput(ev.target.value);changed();},onchange:ev=>rememberColor('graph',ev.target.value)}); if(b.type==='trend') return input; const wrap=h('div',{class:'recent-color-wrap'},input); const select=h('button',{type:'button',class:'recent-color-open',onclick:()=>openColors(select,'graph',v=>{input.value=v;oninput(v);changed();})},'履歴');wrap.append(select);return wrap; };
 const styleSel = (value, onchange) => {
 const s = h('select', { title: '模様', 'aria-label': '模様', onchange: ev => { onchange(ev.target.value); changed(); } },
 ...CV_STYLES.map(o => h('option', { value: o.id }, o.name)));
@@ -5139,7 +5140,7 @@ results.replaceChildren();
 const terms = norm(input.value).trim().split(/\s+/).filter(Boolean);
 if (!terms.length) { results.textContent = '検索語を入力してください'; return; }
 const matches = v => terms.every(t => norm(v).includes(t));
-const groups = [[], [], []];
+const groups = [[], [], [], []];
 for (const p of visiblePins()) {
 const title = pinTitle(p) || '（無題）', memo = pinMemo(p);
 if (matches(pinTitle(p))) groups[0].push({title, text: memo, p});
@@ -5151,7 +5152,9 @@ const f = byKey.get(key); if (!f) continue;
 const texts = (countryFor(key)?.blocks || []).filter(b => b.type === 'memo' && matches(b.text)).map(b => b.text);
 if (texts.length) groups[2].push({title: f._name, text: texts.join(' / '), f});
 }
-['ピンの名前','ピン内のメモ','国メモのメモ'].forEach((name,i) => {
+for (const layer of state.layers) for(const t of layer.texts || []) if(matches(t.text)) groups[3].push({title:'地図上のテキスト',text:t.text,t,layer});
+['ピンの名前','ピン内のメモ','国メモのメモ','テキスト'].forEach((name,i) => {
+const f=$('search-kind').value;if(f!=='all' && !(f==='pin' && i<2) && !(f==='country' && i===2) && !(f==='text' && i===3)) return;
 const head = document.createElement('h3'); head.textContent = `${name}（${groups[i].length}）`; results.append(head);
 if (!groups[i].length) { const empty = document.createElement('p'); empty.textContent = '該当なし'; results.append(empty); }
 for (const item of groups[i]) {
@@ -5161,9 +5164,9 @@ if (item.text) { const detail = document.createElement('span'); detail.textConte
 b.onclick = () => {
 close();
 if (item.p) { state.guides.pins = true; openPin(item.p); }
-else openCountry(item.f);
+else if(item.f) openCountry(item.f); else { closeMemo(); setPanel(null); }
 requestAnimationFrame(() => {
-const m = item.p ? projection([item.p.lon,item.p.lat]) : labelPoint(item.f);
+const m = item.p ? projection([item.p.lon,item.p.lat]) : item.t ? projection([item.t.lon,item.t.lat]) : labelPoint(item.f);
 if (!m || !m.every(Number.isFinite)) return;
 const box = container.getBoundingClientRect(), r = $(state.panel + '-panel')?.getBoundingClientRect();
 let w = sw, h = sh;
@@ -5177,7 +5180,7 @@ const t = state.transform; t.k = state.k0 * (item.p ? 5 : 2); t.x = w/2-m[0]*t.k
 }
 toggle.onclick = () => { if (!panel.classList.contains('hidden')) return close(); panel.classList.remove('hidden'); toggle.setAttribute('aria-expanded','true'); update(); input.focus(); };
 $('global-search-close').onclick = close;
-input.addEventListener('input', update);
+input.addEventListener('input', update); $('search-kind').onchange=update;
 input.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
 document.addEventListener('pointerdown', e => { if (!$('global-search').contains(e.target)) close(); });
 }
@@ -5977,9 +5980,9 @@ if (!['pen', 'eraser', 'text'].includes(state.sub)) return;
 const key = sizeKey(), v = sizeVal(key), px = v * state.transform.k;
 const box = $('size-prev');
 const n = Math.max(1, Math.min(100, Math.round(+state.sizeT[key] || 1)));
-$('size-px').textContent = String(n);
-if (key === 'pen') {
-const d = clamp(px, 1.5, 42);
+$('size-px').textContent = String(n); renderSizeTicks();
+if (key !== 'text') {
+const d = clamp(key==='eraser'?Math.max(px*3,10):px, 1.5, 42);
 box.innerHTML = `<i style="width:${d}px;height:${d}px;background:${state.sub === 'eraser' ? '#aaa' : state.color}"></i>`;
 } else {
 box.innerHTML = `<b style="font-size:${clamp(px, 7, 38)}px;color:${state.color}">あA</b>`;
@@ -6009,6 +6012,7 @@ return stampLasso(stampDef()) ? 'スタンプ — 地図をタップして押す
 return '';
 }
 function updateUI() {
+$("app").classList.toggle("work-mode", workMode);
 const app = $('app');
 app.classList.toggle('history-mode', isHistory());
 $('map-mode-switch').querySelectorAll('button').forEach(b => {
@@ -6137,6 +6141,7 @@ updateUI();
 renderHighlight();
 }
 function bind() {
+initWorkExtras();
 $('map-mode-switch').addEventListener('click', e => { const b = e.target.closest('button[data-mode]'); if (b) switchMode(b.dataset.mode); });
 $('btn-edit').onclick = () => {
 const pin = !state.edit && state.panel === 'pin' ? curPin() : null;
@@ -6199,7 +6204,7 @@ $('text-color-picker').oninput = e => setColor(e.target.value);
 $('fill-color').oninput = e => { state.fillColor = e.target.value; rebuildPatternChips(); };
 $('solid-color').oninput = e => { state.solidColor = e.target.value; rebuildPatternChips(); };
 $('size-slider').oninput = e => {
-state.sizeT[sizeKey()] = +e.target.value;
+state.sizeT[sizeKey()] = +e.target.value; if(sizeKey()!=='text') lsSet('wn-size-'+sizeKey(),e.target.value);
 if (state.textSel && sizeKey() === 'text') {
 state.textSel.t.size = sizeVal('text');
 positionEditor();
@@ -6399,7 +6404,7 @@ try { let d = localStorage.getItem('wn-device'); if (!d) { d = 'D' + uid(); loca
 const lsGet = (k, def) => { try { const v = localStorage.getItem(k); return v === null ? def : v; } catch { return def; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, String(v)); } catch { } };
 const hhmm = () => new Date().toTimeString().slice(0, 5);
-function setSyncStatus(st, extra) { sync.status = st; sync.extra = extra || ''; renderSyncPanel(); }
+function setSyncStatus(st, extra) { sync.status = st; sync.extra = extra || ''; renderSyncPanel(); refreshSaveStatus(); }
 function renderSyncPanel() {
 const T = {
 unconfigured: '未設定です。firebase-config.js に Firebase の設定値を入れると使えます。',
@@ -7034,7 +7039,7 @@ let x = 60, y = H * 0.55, r = 13, vx = 0, vy = 0, vr = 0, tx = x, ty = y, perch 
 let by = H, bl = 0, br = W, bar = { top: H, l: 0, r: W, el: null };
 const DOCK_MARGIN = 92, FREE_X = 53, FREE_Y = 49;
 let down = false, px = 0, py = 0, ox = 0, oy = 0, last = 0, travel = 0, t0 = 0, stuckAtDown = false, justSnapped = false, dragT = 0;
-let raf = 0, idle = 0, err = 1, bounceT = -1e9;
+let raf = 0, idle = 0, err = 1, pulseT = -1e9;
 let expr = 'normal', exprT = 0, lastAct = performance.now(), blinkT = -1e9, drawnExpr = '', hitSig = '';
 const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
 function probeBar() {
@@ -7110,10 +7115,10 @@ if (perch) {
 goalX = spanHi() > spanLo() ? clampN(tx, spanLo(), spanHi()) : (bl + br) / 2;
 goalY = dockY(goalR, stretch);
 } else { goalX = freeX(tx); goalY = freeY(ty); }
-if (justSnapped) { vy = 0; bounceT = performance.now(); justSnapped = false; }
-if (perch) { const t = (performance.now() - bounceT) / 1000; if (t < .55) goalY -= 9 * Math.abs(Math.sin(t * 20)) * Math.exp(-t * 6); }
+if (justSnapped) { vy = 0; pulseT = performance.now(); justSnapped = false; }
+
 if (perch) {
-vy += (1600 * (goalY - y) - 2 * Math.sqrt(1600) * .85 * vy) * dt;
+vy += (1600 * (goalY - y) - 2 * Math.sqrt(1600) * vy) * dt;
 vx += (440 * (goalX - x) - 38 * vx) * dt;
 } else {
 vx += (430 * (goalX - x) - 2 * Math.sqrt(430) * .85 * vx) * dt;
@@ -7149,9 +7154,9 @@ function draw() {
 g.clearRect(0, 0, W, H);
 const now = performance.now(), e = exprNow(); drawnExpr = e;
 if (mem > .012) {
-const yy = by - .7, ex0 = dockX(edgeX), length = Math.max(0, Math.min(43 + 42 * mem, ex0 - bl - 12, br - ex0 - 12)), amp = 4 + 17 * mem;
-const pull = down ? clampN((by - y) * .65, 0, 75) * (perch ? .45 : mem) : 0;
-g.save(); g.beginPath(); g.rect(bl + 12, 0, Math.max(0, br - bl - 24), Math.max(0, yy)); g.clip();
+const yy = by, ex0 = dockX(edgeX), inset = Math.min(42, (br-bl)/3), length = Math.max(0, Math.min(24 + 23 * mem, ex0 - bl - inset, br - ex0 - inset)), amp = 15 * Math.min(1, mem);
+const pull = down ? clampN((by - y) * .28, 0, 24) * Math.min(1, mem) : 0;
+g.save(); g.beginPath(); g.rect(bl + inset, 0, Math.max(0, br - bl - 2*inset), Math.max(0, yy)); g.clip();
 g.beginPath();
 g.moveTo(ex0 - length, yy);
 g.bezierCurveTo(ex0 - length * .38, yy, ex0 - length * .25, yy - amp - pull, ex0, yy - amp - pull);
@@ -7159,10 +7164,12 @@ g.bezierCurveTo(ex0 + length * .25, yy - amp - pull, ex0 + length * .38, yy, ex0
 g.closePath();
 const m = g.createLinearGradient(0, yy, 0, yy - amp);
 m.addColorStop(0, 'rgba(43,42,44,.95)'); m.addColorStop(1, 'rgba(31,30,32,.9)');
-g.fillStyle = m; g.globalAlpha = Math.min(1, mem * 1.5); g.fill(); g.globalAlpha = 1; g.restore();
+g.fillStyle = m; g.fill(); g.globalAlpha = 1; g.restore();
 }
 g.save();
-const sc = Math.max(.12, r / R);
+const pulseProgress = (now - pulseT) / 360;
+const pulseScale = perch && pulseProgress >= 0 && pulseProgress < 1 ? 1 + .065 * Math.sin(Math.PI * pulseProgress) ** 2 : 1;
+const sc = Math.max(.12, r / R) * pulseScale;
 if (perch) { g.beginPath(); g.rect(0, 0, W, Math.max(0, bar.top)); g.clip(); }
 else {
 g.beginPath(); g.ellipse(x, y + r * 1.34, r * .95, r * .15, 0, 0, Math.PI * 2);
@@ -7230,7 +7237,7 @@ const dt = Math.min(.04, (t - (last || t)) / 1000); last = t;
 const n = Math.max(1, Math.ceil(dt / .006));
 for (let i = 0; i < n; i++) update(dt / n);
 draw();
-const animating = performance.now() - blinkT < 260;
+const animating = performance.now() - blinkT < 260 || (perch && performance.now() - pulseT < 360);
 if (!down && !animating && err < .06) idle++; else idle = 0;
 if (idle > 12) { last = 0; return; }
 raf = requestAnimationFrame(frame);
@@ -7310,9 +7317,12 @@ function initLoco() {
 loco.on = lsGet(LOCO_ON, '1') === '1';
 $('loco-toggle')?.addEventListener('change', e => locoSet(e.target.checked));
 $('loco-close')?.addEventListener('click', locoCloseChat);
-document.addEventListener('click', e => {
-if (e.target.closest('#toolbar button, #seg-tool button, #map-mode-switch button')) locoCloseChat();
-}, true);
+let dismissPointer = null, dismissClick = 0;
+window.addEventListener("click", e=>{if(performance.now()<dismissClick){e.preventDefault();e.stopImmediatePropagation();dismissClick=0;}},true);
+window.addEventListener('pointerdown', e => { if (!loco.chatOpen || e.target.closest('#loco-chat,#loco-hit')) return; dismissPointer=e.pointerId; dismissClick=performance.now()+500; locoCloseChat(); e.preventDefault(); e.stopImmediatePropagation(); }, true);
+window.addEventListener('pointerup', e => { if(e.pointerId===dismissPointer){e.preventDefault();e.stopImmediatePropagation();dismissPointer=null;} },true);
+window.addEventListener('pointercancel', e=>{if(e.pointerId===dismissPointer)dismissPointer=null;},true);
+
 $('loco-undo')?.addEventListener('click', () => { locoUndoLast(); locoSyncUndoBtn(); });
 $('loco-form')?.addEventListener('submit', e => { e.preventDefault(); if (locoBusy) return; const i = $('loco-input'); const v = i.value; if (!v.trim()) return; i.value = ''; locoSend(v); });
 $('loco-input')?.addEventListener('keydown', e => e.stopPropagation());
@@ -7323,6 +7333,29 @@ window.LOCO = {
 setBrain(fn) { loco.brain = typeof fn === 'function' ? fn : null; locoConnectionLabel(); },
 run: locoRun, find: locoFindPin, ops: Object.keys(locoOps)
 };
+}
+let workMode=lsGet('wn-work-mode','0')==='1', pinFilter='all', localStatus='端末に保存済み';
+const steps=Array.from({length:15},(_,i)=>Math.round(i*100/14));
+function setLocalStatus(s){localStatus=s;refreshSaveStatus();}
+function refreshSaveStatus(){const el=$('save-status');if(!el)return;let remote=sync.user?(sync.busy||sync.pulling||sync.status==='syncing'?' / クラウド同期中…':sync.status==='error'?' / 同期失敗':lsGet('wn-sync-dirty','0')==='1'?' / クラウド未保存':' / クラウド保存済み') : '';el.textContent=localStatus+remote;}
+function renderSizeTicks(){const el=$('size-ticks');if(!el)return;const k=sizeKey();el.classList.toggle('hidden',k==='text');$('size-slider').classList.toggle('hidden',k!=='text');$('size-px').classList.toggle('hidden',k!=='text');if(k==='text')return;const i=steps.reduce((best,v,j)=>Math.abs(v-state.sizeT[k])<Math.abs(steps[best]-state.sizeT[k])?j:best,0);el.replaceChildren(...steps.map((v,j)=>h('button',{type:'button',class:j===i?'chosen':'','aria-label':String(j+1),'aria-pressed':String(j===i),onclick:()=>{$('size-slider').value=v;$('size-slider').dispatchEvent(new Event('input'));}},h('i',{}),h('span',{},j===i?String(j+1):''))));}
+function readList(key){try{const x=JSON.parse(lsGet(key,'[]'));return Array.isArray(x)?x:[];}catch{return [];}}
+const recentColorHistory = {graph: [], map: []};
+function rememberColor(kind,v){if(!/^#[0-9a-f]{6}$/i.test(v))return;v=v.toLowerCase();recentColorHistory[kind]=[v,...recentColorHistory[kind].filter(x=>x!==v)].slice(0,15);}
+function openColors(anchor,kind,apply){$('recent-popup')?.remove();const pop=h('div',{id:'recent-popup',class:'recent-popup'},h('strong',{},'最近使用した色'),h('button',{type:'button',class:'chip-btn',onclick:()=>pop.remove()},'閉じる'));const grid=h('div',{class:'recent-grid'});const colors=recentColorHistory[kind];if(!colors.length)grid.textContent='色を使用すると表示されます';for(const v of colors){if(!/^#[0-9a-f]{6}$/i.test(v))continue;const b=h('button',{type:'button',title:v,'aria-label':v,onclick:()=>{rememberColor(kind,v);apply(v);pop.remove();}});b.style.background=v;grid.append(b);}pop.append(grid);document.body.append(pop);const rect=anchor.getBoundingClientRect();pop.style.left=Math.max(8,Math.min(rect.left,innerWidth-pop.offsetWidth-8))+'px';pop.style.top=Math.max(8,Math.min(rect.top-pop.offsetHeight-8,innerHeight-pop.offsetHeight-8))+'px';}
+function showHistory(which){const list=state[which];const dlg=$('work-history');const body=$('work-history-list');body.replaceChildren();if(!list.length)body.textContent='履歴はありません';[...list].reverse().forEach((act,i)=>body.append(h('button',{type:'button',class:'global-search-hit',onclick:()=>{if(i>0&&!confirm(`${i+1}件の操作をまとめて${which==='undo'?'取り消し':'やり直し'}ますか？`))return;dlg.close();for(let j=0;j<=i;j++)which==='undo'?undo():redo();}},`${i+1}. ${act.label||'編集操作'}`)));$('work-history-title').textContent=which==='undo'?'取り消し履歴':'やり直し履歴';dlg.showModal();}
+function templates(){return readList('wn-country-templates');}
+function templateBlocks(blocks){return blocks.map(b=>{const x=JSON.parse(JSON.stringify(b));x.id='B'+uid();if(x.type==='memo'){x.text=String(x.text||'').split('\n').filter(t=>/^\s*#{1,6}\s/.test(t)).join('\n')||'見出し';}else if(x.type==='trend'){x.rows=x.rows.map(()=>({x:'',y:null}));}else{x.items=x.items.map(it=>({...it,value:null}));}return x;});}
+function templateMenu(){if(!state.edit||!state.selectedCountryKey)return;const dlg=$('template-dialog'), list=$('template-list');list.replaceChildren();const entries=templates();entries.forEach((t,i)=>{const row=h('div',{class:'template-row'},h('button',{type:'button',class:'chip-btn',onclick:()=>{const e=cvEntry(true);if(!e)return;if(e.blocks?.length&&!confirm('既存の内容を残して末尾に追加しますか？'))return;const bs=templateBlocks(t.blocks), offset=cvBottom();for(const b of bs)b.y+=offset?offset+CV_GAP:0;(e.blocks=e.blocks||[]).push(...bs);cvCommit();renderCanvas();dlg.close();}},t.name),h('button',{type:'button',class:'chip-btn danger',onclick:()=>{if(confirm('テンプレートを削除しますか？')){entries.splice(i,1);lsSet('wn-country-templates',JSON.stringify(entries));dlg.close();templateMenu();}}},'削除'));list.append(row);});dlg.showModal();}
+function initWorkExtras(){
+$('work-toggle').checked=workMode;$('work-toggle').onchange=e=>{workMode=e.target.checked;lsSet('wn-work-mode',workMode?'1':'0');updateUI();};
+$('work-overwrite').onclick=()=>{if(!sync.user){showToast('通常表示のアカウントからログインしてください');return;}$('btn-sync-force').click();};$('work-backup').onclick=()=>$('btn-export').click();
+$('pin-filter').onchange=e=>{pinFilter=e.target.value;renderPins();};
+for(const k of ['pen','eraser']){const v=Number(lsGet('wn-size-'+k,'66'));state.sizeT[k]=steps.reduce((a,b)=>Math.abs(b-v)<Math.abs(a-v)?b:a,steps[0]);}
+for(const id of ['color-picker','text-color-picker','fill-color','solid-color']){const el=$(id);el.addEventListener('change',()=>rememberColor('map',el.value));const b=h('button',{type:'button',class:'chip-btn recent-map',onclick:()=>openColors(b,'map',v=>{el.value=v;el.dispatchEvent(new Event('input'));})},'履歴');el.after(b);}
+for(const which of ['undo','redo']){const b=$('btn-'+which);let timer=0,fired=false; b.addEventListener('pointerdown',()=>{fired=false;timer=setTimeout(()=>{fired=true;showHistory(which);},500);});for(const e of ['pointerup','pointercancel','pointerleave'])b.addEventListener(e,()=>clearTimeout(timer));b.addEventListener('click',e=>{if(fired){fired=false;e.stopImmediatePropagation();e.preventDefault();}},true);b.addEventListener('contextmenu',e=>e.preventDefault());}
+$('work-history-close').onclick=()=>$('work-history').close();$('template-open').onclick=templateMenu;$('template-close').onclick=()=>$('template-dialog').close();$('template-save').onclick=()=>{const e=cvEntry();if(!e?.blocks?.length){showToast('先に国メモを作成してください');return;}const name=prompt('テンプレート名');if(!name?.trim())return;const list=templates();list.push({name:name.trim(),blocks:templateBlocks(e.blocks)});lsSet('wn-country-templates',JSON.stringify(list));$('template-dialog').close();templateMenu();};
+refreshSaveStatus();
 }
 initLoco();
 boot();

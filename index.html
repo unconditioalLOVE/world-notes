@@ -4,12 +4,15 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>WORLD NOTES</title>
-  <link rel="stylesheet" href="style.css?v=74" />
+  <link rel="stylesheet" href="style.css?v=76" />
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 </head>
 <body>
   <div id="app">
 
+    <div id="save-status" aria-live="polite"></div>
+    <dialog id="work-history"><h3 id="work-history-title"></h3><div id="work-history-list"></div><button id="work-history-close" class="chip-btn">閉じる</button></dialog>
+    <dialog id="template-dialog"><h3>国メモテンプレート</h3><div id="template-list"></div><button id="template-save" class="chip-btn">現在の構成を登録</button> <button id="template-close" class="chip-btn">閉じる</button></dialog>
     <!-- 重なり順（下→上）：陸地+塗り → 落書き(国境の下) → 国境・河川 → 落書き/スタンプ/文字(国境の上) → ガイド線 → ピン → 工業スタンプ -->
     <div id="map-container">
       <svg id="svg-base"></svg>
@@ -49,7 +52,7 @@
       <button id="global-search-toggle" type="button" aria-label="検索" aria-expanded="false"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg></button>
       <section id="global-search-panel" class="hidden" aria-label="メモ検索">
         <div class="global-search-row"><input id="global-search-input" type="search" placeholder="ピン・メモを検索" autocomplete="off"/><button id="global-search-close" type="button" aria-label="閉じる">×</button></div>
-        <div id="global-search-results" aria-live="polite"></div>
+        <select id="search-kind" aria-label="検索対象"><option value="all">すべて</option><option value="pin">ピン・ピンメモ</option><option value="country">国メモ</option><option value="text">テキスト</option></select><div id="global-search-results" aria-live="polite"></div>
       </section>
     </div>
     <div id="edit-badge" class="hidden"><i></i><span>編集中</span></div>
@@ -161,7 +164,7 @@
         <div class="row opt" id="opt-width">
           <span class="opt-label" id="width-label">太さ</span>
           <input type="range" id="size-slider" min="0" max="100" value="57" step="1" />
-          <div id="size-prev" class="size-prev"></div>
+          <div id="size-ticks" class="size-ticks"></div><div id="size-prev" class="size-prev"></div>
           <span id="size-px" class="opt-note"></span>
         </div>
       </div>
@@ -217,6 +220,8 @@
           <span>全体</span>
         </button>
         <div class="tab-sep"></div>
+        <button id="work-overwrite" class="tab work-only" type="button"><svg viewBox="0 0 24 24" class="icon" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 4h13l3 3v13H4zM8 4v6h8V4M8 20v-6h8v6"/></svg><span>上書き</span></button>
+        <button id="work-backup" class="tab work-only" type="button"><svg viewBox="0 0 24 24" class="icon" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 5h16v5H4zM6 10v10h12V10M10 14h4"/></svg><span>バックアップ</span></button>
         <button id="btn-account" class="tab" aria-label="アカウント">
           <svg viewBox="0 0 24 24" class="icon"><path d="M12 12a4 4 0 100-8 4 4 0 000 8zM4 20c0-4 4-6 8-6s8 2 8 6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
           <span>アカウント</span>
@@ -232,7 +237,7 @@
           <svg viewBox="0 0 24 24" class="icon"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
         </button>
       </div>
-      <div id="layer-list"></div>
+      <label class="pin-filter-row">ピン表示 <select id="pin-filter"><option value="all">すべて</option><option value="memo">メモあり</option><option value="none">メモなし</option></select></label><div id="layer-list"></div>
       <div class="layer-foot edit-only">
         <button id="btn-add-layer" class="primary-btn">レイヤーを追加</button>
         <button id="btn-add-folder" class="chip-btn">フォルダを追加</button>
@@ -307,7 +312,7 @@
                 <button class="chip-btn" data-add="pie" type="button">円</button>
                 <button class="chip-btn" data-add="bar" type="button">棒</button>
                 <button class="chip-btn" data-add="trend" type="button">推移</button>
-                <button id="cv-snap" class="toggle" type="button" title="端や他の部品に軽く吸い付きます">吸着</button>
+                <button id="template-open" class="chip-btn" type="button">テンプレート</button><button id="cv-snap" class="toggle" type="button" title="端や他の部品に軽く吸い付きます">吸着</button>
               </div>
               <div class="cv-toolrow cv-selrow">
                 <span id="cv-selname" class="opt-note">部品をタップして選ぶと、移動・大きさ変更ができます</span>
@@ -388,7 +393,7 @@
         </section>
 
         <section class="acc-sec">
-          <h4 class="acc-h">LOCO <span class="acc-tag">AIアシスタント</span></h4>
+          <label class="acc-switch"><span class="acc-switch-t">作業特化モード</span><input type="checkbox" id="work-toggle" role="switch"/><i aria-hidden="true"></i></label><h4 class="acc-h">LOCO <span class="acc-tag">AIアシスタント</span></h4>
           <label class="acc-switch">
             <span class="acc-switch-t">LOCOを表示</span>
             <input type="checkbox" id="loco-toggle" role="switch" />
@@ -678,6 +683,6 @@
   <div id="stamp-backdrop" class="hidden"></div>
   <div id="stamp-menu" class="hidden" role="listbox" aria-label="スタンプ一覧"></div>
   <script src="firebase-config.js"></script>
-  <script src="app.js?v=74"></script>
+  <script src="app.js?v=76"></script>
 </body>
 </html>
