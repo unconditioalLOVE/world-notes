@@ -4,13 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>WORLD NOTES</title>
-  <link rel="stylesheet" href="style.css?v=80" />
+  <link rel="stylesheet" href="style.css?v=84" />
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 </head>
 <body>
   <div id="app">
 
-    <div id="save-status" aria-live="polite"></div>
     <dialog id="work-history"><h3 id="work-history-title"></h3><div id="work-history-list"></div><button id="work-history-close" class="chip-btn">閉じる</button></dialog>
     <dialog id="template-dialog"><h3>国メモテンプレート</h3><div id="template-list"></div><button id="template-save" class="chip-btn">現在の構成を登録</button> <button id="template-close" class="chip-btn">閉じる</button></dialog>
     <!-- 重なり順（下→上）：陸地+塗り → 落書き(国境の下) → 国境・河川 → 落書き/スタンプ/文字(国境の上) → ガイド線 → ピン → 工業スタンプ -->
@@ -220,7 +219,7 @@
           <span>全体</span>
         </button>
         <div class="tab-sep"></div>
-        <button id="work-overwrite" class="tab work-only" type="button"><svg viewBox="0 0 24 24" class="icon" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 4h13l3 3v13H4zM8 4v6h8V4M8 20v-6h8v6"/></svg><span>上書き</span></button>
+        <button id="work-overwrite" class="tab work-only" type="button"><svg viewBox="0 0 24 24" class="icon" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 4h13l3 3v13H4zM8 4v6h8V4M8 20v-6h8v6"/><circle id="cloud-save-dot" cx="21" cy="3" r="3" stroke="none" fill="#e99b42"/></svg><span>上書き</span></button>
         <button id="work-backup" class="tab work-only" type="button"><svg viewBox="0 0 24 24" class="icon" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 5h16v5H4zM6 10v10h12V10M10 14h4"/></svg><span>バックアップ</span></button>
         <button id="btn-account" class="tab" aria-label="アカウント">
           <svg viewBox="0 0 24 24" class="icon"><path d="M12 12a4 4 0 100-8 4 4 0 000 8zM4 20c0-4 4-6 8-6s8 2 8 6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -261,7 +260,11 @@
         <div class="edit-only">
           <div class="memo-section">
             <label class="geo-only">属性</label>
-            <div id="kind-chips" class="kind-chips"></div>
+            <div class="pin-kind-row">
+              <div id="kind-chips" class="kind-chips"></div>
+              <button id="btn-share-pin" class="chip-btn hidden" type="button">世界史</button>
+            </div>
+            <p id="pin-share-note" class="note hidden">反映中。位置は共有、名前・メモはこのモードだけで編集できます。</p>
           </div>
           <div class="memo-section">
             <label>タイトル</label>
@@ -275,10 +278,6 @@
               <button id="btn-delete-pin" class="danger-btn">削除</button>
             </div>
           </div>
-        </div>
-        <div class="memo-section pin-share-section">
-          <button id="btn-share-pin" class="chip-btn hidden" type="button">世界史にも表示</button>
-          <p id="pin-share-note" class="note hidden">反映中。位置は共有、名前・メモはこのモードだけで編集できます。</p>
         </div>
       </div>
     </div>
@@ -683,6 +682,6 @@
   <div id="stamp-backdrop" class="hidden"></div>
   <div id="stamp-menu" class="hidden" role="listbox" aria-label="スタンプ一覧"></div>
   <script src="firebase-config.js"></script>
-  <script src="app.js?v=80"></script>
+  <script src="app.js?v=84"></script>
 </body>
 </html>

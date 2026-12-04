@@ -2560,7 +2560,9 @@ b.classList.toggle('hidden', !p || reflected || !state.edit);
 b.disabled = !p || (!reflected && !(p.title || '').trim());
 const active = !!p && !!p[shareFlag(p)];
 const dest = reflected ? (isHistory() ? '世界史' : '地理') : otherModeName();
-b.textContent = active ? `${dest}への反映を解除` : (isHistory() ? '地理に反映' : '世界史にも表示');
+b.textContent = dest;
+b.title = active ? `${dest}への反映を解除` : `${dest}に反映`;
+b.setAttribute('aria-label', b.title);
 b.setAttribute('aria-pressed', String(active));
 const note = $('pin-share-note');
 note.textContent = `${otherModeName()}から反映中。位置は共有、名前・メモはこのモードだけで編集できます。`;
@@ -5231,7 +5233,7 @@ const el = $('active-layer-name'), layer = activeLayer();
 const folder = layer?.folderId ? folderById(layer.folderId) : null;
 const label = layer ? (folder ? `${folder.name} / ${layer.name}` : layer.name) : '';
 el.textContent = label;
-$('work-layer-badge').classList.toggle('hidden', !state.edit || !layer);
+$('work-layer-badge').classList.add('hidden');
 el.title = label;
 }
 function layerFillCount(layer) {
@@ -5302,7 +5304,6 @@ div.innerHTML = `
         <button class="eye ${layer.visible ? '' : 'off'}" data-act="eye" title="${layer.visible ? '非表示' : '表示'}" aria-label="表示切替">${layer.visible ? ICON.eye : ICON.eyeOff}</button>
         <div class="lbody">
           <div class="lname-static layer-title">${esc(layer.name)}</div>
-          ${active ? '<span class="layer-status">作業中</span>' : ''}
           <div class="lmeta">塗り <b>${nFill}</b> ${isHistory() ? '' : `・ スタンプ <b>${layer.stamps.length}</b> `}・ 文字 <b>${layer.texts.length}</b> ・ メモ <b>${layer.notes.length}</b></div>
         </div>
         <div class="lactions edit-only">
@@ -5331,7 +5332,7 @@ div.innerHTML = `
         <button class="fold-toggle" data-act="fold" title="${folder.open ? '閉じる' : '開く'}" aria-label="開閉" aria-expanded="${!!folder.open}">${folder.open ? '▼' : '▶'}</button>
         <div class="lbody">
           <div class="lname-static layer-title">${esc(folder.name)}</div>
-          <div class="lmeta">レイヤー <b>${kids.length}</b> 件${folder.open ? ' ・ 展開中' : ''}${state.edit && kids.some(l => l.id === state.activeLayerId) ? ' ・ <b>作業中のレイヤーあり</b>' : ''}</div>
+          <div class="lmeta">レイヤー <b>${kids.length}</b> 件${folder.open ? ' ・ 展開中' : ''}</div>
           ${!folder.open && kids.length ? `<div class="folder-preview">${kids.map(l => esc(l.name)).join('、')}</div>` : ''}
         </div>
         <div class="lactions edit-only">
@@ -6476,7 +6477,7 @@ setSyncStatus('error', msg);
 if (toast) showToast('同期エラー：' + msg);
 }
 }
-function markDirty() { sync.ver++; lsSet('wn-sync-dirty', '1'); lsSet('wn-pristine', '0'); }
+function markDirty() { sync.ver++; lsSet('wn-sync-dirty', '1'); lsSet('wn-pristine', '0'); refreshSaveStatus(); }
 const modeHasData = m => m.pins.length || Object.keys(m.countries).length || m.folders.length || m.layers.length > 1 ||
 m.layers.some(l => l.strokes.length || l.fills.length || l.stamps.length || l.texts.length || l.notes.length);
 const hasLocalData = () => lsGet('wn-pristine', '0') !== '1' && (modeHasData(geography()) || modeHasData(history()) ||
@@ -6521,7 +6522,7 @@ setSyncStatus('ok', hhmm());
 const msg = (e && (e.code ? e.code + ': ' + e.message : e.message)) || String(e);
 console.error('[sync push]', e);
 setSyncStatus(navigator.onLine === false ? 'offline' : 'error', msg);
-} finally { sync.busy = false; }
+} finally { sync.busy = false; refreshSaveStatus(); }
 return ok;
 }
 const remoteBlocked = () => !!cur || !!lasso || !!state.textSel || ptrs.size > 0 || (g && g.type !== 'none') ||
@@ -6566,7 +6567,7 @@ setSyncStatus('ok', hhmm());
 console.error('[sync pull]', e);
 setSyncStatus('error', (e && e.message) || String(e));
 throw e;
-} finally { sync.pulling = false; }
+} finally { sync.pulling = false; refreshSaveStatus(); }
 }
 async function startSync(user) {
 sync.user = user;
@@ -7350,7 +7351,13 @@ run: locoRun, find: locoFindPin, ops: Object.keys(locoOps)
 let workMode=lsGet('wn-work-mode','0')==='1', pinFilter='all', localStatus='端末に保存済み';
 const steps=Array.from({length:15},(_,i)=>Math.round(i*100/14));
 function setLocalStatus(s){localStatus=s;refreshSaveStatus();}
-function refreshSaveStatus(){const el=$('save-status');if(!el)return;let remote=sync.user?(sync.busy||sync.pulling||sync.status==='syncing'?' / クラウド同期中…':sync.status==='error'?' / 同期失敗':lsGet('wn-sync-dirty','0')==='1'?' / クラウド未保存':' / クラウド保存済み') : '';el.textContent=localStatus+remote;}
+function refreshSaveStatus(){
+const dot=$('cloud-save-dot'), btn=$('work-overwrite'); if(!dot||!btn)return;
+const clean=!!sync.user && sync.rev>0 && lsGet('wn-sync-user','')===sync.user.uid && lsGet('wn-sync-dirty','0')!=='1' && localStatus!=='未保存の変更あり' && localStatus!=='端末への保存に失敗' && !sync.busy && !sync.pulling && !['syncing','error','offline'].includes(sync.status);
+const label=clean?'クラウド保存済み':'クラウド未保存';
+dot.setAttribute('fill',clean?'#53b67a':'#e99b42');
+btn.setAttribute('aria-label','上書き：'+label);btn.title=label;
+}
 function renderSizeTicks(){const el=$('size-ticks');if(!el)return;const k=sizeKey();el.classList.toggle('hidden',k==='text');$('size-slider').classList.toggle('hidden',k!=='text');$('size-px').classList.toggle('hidden',k!=='text');if(k==='text')return;const i=steps.reduce((best,v,j)=>Math.abs(v-state.sizeT[k])<Math.abs(steps[best]-state.sizeT[k])?j:best,0);el.replaceChildren(...steps.map((v,j)=>h('button',{type:'button',class:j===i?'chosen':'','aria-label':String(j+1),'aria-pressed':String(j===i),onclick:()=>{$('size-slider').value=v;$('size-slider').dispatchEvent(new Event('input'));}},h('i',{}),h('span',{},j===i?String(j+1):''))));}
 function bindSizeTickDrag(){
  const el=$('size-ticks'); let pointer=null;
