@@ -1443,3 +1443,30 @@ input[readonly], textarea[readonly] {
 #map-container { overflow: hidden; }
 #svg-guides { overflow: hidden; }
 #canvas-below, #canvas-above, #canvas-top { transform-origin: 0 0; }
+
+/* v73: keep tool labels at their intrinsic width; scroll the bar if necessary. */
+#bar-edit { box-sizing: border-box; }
+#seg-tool { flex: 1 0 auto; min-width: max-content; }
+#seg-tool button { flex: 1 0 auto; min-width: max-content; padding-inline: 6px; }
+@media (max-width: 420px) { #seg-tool button { padding-inline: 4px; font-size: 11px; } #bar-edit > .icon-btn { width: 32px; } }
+#undo-notice { position: absolute; top: calc(12px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 80; background: #1a1a1a; color: #fff; border-radius: 999px; padding: 10px 16px; max-width: calc(100% - 24px); box-sizing: border-box; font-size: 13px; text-align: center; pointer-events: none; box-shadow: var(--shadow); }
+
+/* v74: quiet controls while drawing; muted medal colors */
+#dock, #loco-canvas, #loco-hit, #loco-chat { transition: opacity .18s ease; }
+#app.pen-working #dock, #app.pen-working #loco-canvas, #app.pen-working #loco-hit, #app.pen-working #loco-chat,
+body:has(#app.pen-working) #loco-canvas, body:has(#app.pen-working) #loco-hit, body:has(#app.pen-working) #loco-chat { opacity: .35; }
+#svg-marks .rmark.rank-tail { opacity: .45; }
+#svg-marks .rmark.r1 circle { fill: #d7bd77; stroke: #8c7135; }
+#svg-marks .rmark.r2 circle { fill: #d5d9df; stroke: #858b95; }
+#svg-marks .rmark.r3 circle { fill: #c89b80; stroke: #93684e; }
+#svg-marks .rmark.r1 text, #svg-marks .rmark.r2 text, #svg-marks .rmark.r3 text { fill: #252525; }
+.rk-rank.r1 { background: #d7bd77; border-color: #d7bd77; color: #252525; }
+.rk-rank.r2 { background: #d5d9df; border-color: #d5d9df; color: #252525; }
+.rk-rank.r3 { background: #c89b80; border-color: #c89b80; color: #252525; }
+.st-table .rank-tail td:not(.qt-act) { opacity: .55; }
+.st-table .rank-1 .qt-rank { color: #806322; }
+.st-table .rank-2 .qt-rank { color: #626d7c; }
+.st-table .rank-3 .qt-rank { color: #93684e; }
+
+/* v75: thin black outline for pins with nonempty notes */
+.pin.has-pin-memo .halo { stroke: #111; stroke-width: 1; }

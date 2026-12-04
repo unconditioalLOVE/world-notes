@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>WORLD NOTES</title>
-  <link rel="stylesheet" href="style.css?v=72" />
+  <link rel="stylesheet" href="style.css?v=74" />
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 </head>
 <body>
@@ -544,8 +544,8 @@
           <div class="memo-section">
             <label>出題の形式</label>
             <div class="seg flex1" id="quiz-mode-tabs">
-              <button type="button" data-qmode="table" class="active">表形式</button>
               <button type="button" data-qmode="map">地図形式</button>
+              <button type="button" data-qmode="table" class="active">表形式</button>
             </div>
             <p id="quiz-stats-count" class="note"></p>
           </div>
@@ -673,10 +673,11 @@
       </form>
     </div>
     <div id="toast" class="hidden"></div>
+    <div id="undo-notice" class="hidden" role="status" aria-live="polite"></div>
   </div>
   <div id="stamp-backdrop" class="hidden"></div>
   <div id="stamp-menu" class="hidden" role="listbox" aria-label="スタンプ一覧"></div>
   <script src="firebase-config.js"></script>
-  <script src="app.js?v=72"></script>
+  <script src="app.js?v=74"></script>
 </body>
 </html>

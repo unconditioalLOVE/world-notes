@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const W = 1000;
-const BUILD = '2026-12-04-v72';
+const BUILD = '2026-12-04-v75';
 const KEY = 'world-notes-v4';
 const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
 const TAP_DIST = 8;
@@ -621,7 +621,7 @@ if (reflected) { p[key] ||= { title: p.title || '', memo: p.memo || '' }; p[key]
 else setPinText(p, field, v);
 };
 apply(value);
-rememberAction({ mergeKey: `pin:${p.id}:${field}:${editSession}`, undo() { apply(before); }, redo() { apply(value); } });
+rememberAction({ label: field === "title" ? "ピンの名前変更" : "ピンのメモ編集", mergeKey: `pin:${p.id}:${field}:${editSession}`, undo() { apply(before); }, redo() { apply(value); } });
 }
 const visiblePins = () => state.pins.concat(otherMode().pins.filter(p => p[incomingFlag()]));
 function promoteHistoryPin(p, geo, hist) {
@@ -1190,7 +1190,7 @@ if (root.empty()) return;
 const sel = root.selectAll('g.pin').data(visiblePins(), d => d.id);
 sel.exit().remove();
 const all = sel.enter().append('g').merge(sel);
-all.attr('class', d => `pin kind-${pinKind(d) || 'normal'}${state.pqId && d.id === state.pqId ? ' pq-target' : ''}`);
+all.attr('class', d => `pin kind-${pinKind(d) || 'normal'}${state.pqId && d.id === state.pqId ? ' pq-target' : ''}${String(pinMemo(d)).trim() ? ' has-pin-memo' : ''}`);
 all.each(function (d) {
 const g = d3.select(this);
 const sig = (pinKind(d) || 'normal') + '|' + pinTitle(d) + '|' + (d.id === state.pqId ? 'q' : '') + '|' + (d.id === state.selectedPinId ? '1' : '0');
@@ -1673,32 +1673,38 @@ invalidateStrokeCache();
 }
 const A = {
 addStroke: (l, s) => ({
+label: "落書きの追加",
 redo() { l.strokes.push(s); },
 undo() { const i = l.strokes.indexOf(s); if (i >= 0) l.strokes.splice(i, 1); }
 }),
 removeStroke: (l, s) => {
 let idx = -1;
 return {
+label: "落書きの削除",
 redo() { idx = l.strokes.indexOf(s); if (idx >= 0) l.strokes.splice(idx, 1); },
 undo() { l.strokes.splice(clamp(idx, 0, l.strokes.length), 0, s); }
 };
 },
 addFill: (l, f) => ({
+label: "塗りの追加",
 redo() { l.fills.push(f); },
 undo() { l.fills = l.fills.filter(x => x !== f); }
 }),
 removeFills: (l, arr) => {
 let idxs = [];
 return {
+label: "塗りの削除",
 redo() { idxs = arr.map(f => l.fills.indexOf(f)); l.fills = l.fills.filter(x => !arr.includes(x)); },
 undo() { arr.forEach((f, i) => l.fills.splice(clamp(idxs[i], 0, l.fills.length), 0, f)); }
 };
 },
 addStamps: (l, arr) => ({
+label: "スタンプの追加",
 redo() { l.stamps.push(...arr); },
 undo() { l.stamps = l.stamps.filter(s => !arr.includes(s)); }
 }),
 removeStamps: (l, arr) => ({
+label: "スタンプの削除",
 redo() { l.stamps = l.stamps.filter(s => !arr.includes(s)); },
 undo() { l.stamps.push(...arr); }
 }),
@@ -1707,6 +1713,7 @@ let idx = [];
 const reflected = arr.filter(p => isReflected(p) && !isHistory()), own = arr.filter(p => !isReflected(p));
 const flag = incomingFlag(), source = otherMode();
 return {
+label: "ピンの削除",
 redo() {
 idx = own.map(p => state.pins.indexOf(p));
 state.pins = state.pins.filter(p => !own.includes(p));
@@ -1722,6 +1729,7 @@ reflected.forEach(p => { if (source.pins.includes(p)) p[flag] = true; });
 clear: l => {
 let a, b, c, d, e;
 return {
+label: "レイヤーの全消し",
 redo() { a = l.strokes; b = l.fills; c = l.stamps; d = l.texts; e = l.notes; l.strokes = []; l.fills = []; l.stamps = []; l.texts = []; l.notes = []; },
 undo() { l.strokes = a; l.fills = b; l.stamps = c; l.texts = d; l.notes = e; }
 };
@@ -1784,7 +1792,14 @@ renderCanvas();
 cvBaseline = countryUndoSnapshot(state.selectedCountryKey);
 }
 }
-function undo() { editSession++; const a = state.undo.pop(); if (!a) return; a.undo(); state.redo.push(a); refreshEditedPanels(); afterChange(); }
+function showUndoNotice(a) {
+const el = $("undo-notice");
+el.textContent = `${a.label || "編集操作"}を取り消しました`;
+el.classList.remove("hidden");
+clearTimeout(showUndoNotice.timer);
+showUndoNotice.timer = setTimeout(() => { el.classList.add("hidden"); el.textContent = ""; }, 2400);
+}
+function undo() { editSession++; const a = state.undo.pop(); if (!a) return; a.undo(); state.redo.push(a); refreshEditedPanels(); afterChange(); showUndoNotice(a); }
 function redo() { editSession++; const a = state.redo.pop(); if (!a) return; a.redo(); state.undo.push(a); refreshEditedPanels(); afterChange(); }
 function updateUndoButtons() {
 $('btn-undo').disabled = !state.undo.length;
@@ -2240,6 +2255,7 @@ const r = container.getBoundingClientRect();
 return [e.clientX - r.left, e.clientY - r.top];
 }
 function abortGesture() {
+$('app').classList.remove('pen-working');
 if (cur || lasso) { cur = null; lasso = null; redraw(); }
 const moving = g?.type === 'pinmove';
 clearTimeout(g?.holdTimer);
@@ -2279,7 +2295,7 @@ function finishPinMove(drag, cancelled) {
 const p = drag.pin;
 if (!cancelled && visiblePins().includes(p) && (p.lon !== drag.ll[0] || p.lat !== drag.ll[1])) {
 const before = [p.lon, p.lat], after = drag.ll.slice();
-perform({ undo() { [p.lon, p.lat] = before; }, redo() { [p.lon, p.lat] = after; } });
+perform({ label: "ピンの移動", undo() { [p.lon, p.lat] = before; }, redo() { [p.lon, p.lat] = after; } });
 }
 positionPins();
 }
@@ -2317,7 +2333,7 @@ if (state.edit && state.tool === 'draw') {
 if (!drawable()) { g = { type: 'none' }; return; }
 const sub = state.sub;
 if (sub === 'pen' || (sub === 'eraser' && state.eraser === 'normal')) {
-if (startStroke(sx, sy)) { g = { type: 'stroke' }; return; }
+if (startStroke(sx, sy)) { g = { type: 'stroke' }; if (sub === 'pen') $('app').classList.add('pen-working'); return; }
 g = { type: 'none' }; return;
 }
 if (sub === 'eraser' && state.eraser === 'stroke') { g = { type: 'serase' }; eraseStrokeAt(sx, sy); return; }
@@ -2394,6 +2410,7 @@ return;
 }
 if (g && g.type === 'none') { if (!ptrs.size) g = null; return; }
 const cg = g;
+$('app').classList.remove('pen-working');
 if (cg?.type === 'pan') flushMotion();
 clearTimeout(cg?.holdTimer);
 if (cg?.type === 'pinmove' && !cancelled) moveHeldPin(cg, pos(e));
@@ -2487,7 +2504,7 @@ if (!state.guides.pins) { showToast('ピンレイヤーが非表示です（レ�
 const ll = projection.invert(toMap(sx, sy));
 if (!ll || Math.abs(ll[1]) > 85) return;
 const pin = { id: 'P' + uid(), lon: round4(ll[0]), lat: round4(ll[1]), title: '', memo: '', kind: 'normal' };
-perform({ blankPin: pin, undo() { state.pins = state.pins.filter(p => p !== pin); }, redo() { if (!state.pins.includes(pin)) state.pins.push(pin); } });
+perform({ label: "ピンの追加", blankPin: pin, undo() { state.pins = state.pins.filter(p => p !== pin); }, redo() { if (!state.pins.includes(pin)) state.pins.push(pin); } });
 openPin(pin);
 }
 const curPin = () => visiblePins().find(p => p.id === state.selectedPinId);
@@ -2618,7 +2635,7 @@ if (p && !isReflected(p) && !p.title.trim()) {
 const idx = state.pins.indexOf(p);
 const last = state.undo[state.undo.length - 1];
 if (last?.blankPin === p) state.undo.pop();
-else rememberAction({ undo() { if (!state.pins.includes(p)) state.pins.splice(clamp(idx, 0, state.pins.length), 0, p); }, redo() { state.pins = state.pins.filter(x => x !== p); } });
+else rememberAction({ label: "ピンの削除", undo() { if (!state.pins.includes(p)) state.pins.splice(clamp(idx, 0, state.pins.length), 0, p); }, redo() { state.pins = state.pins.filter(x => x !== p); } });
 state.pins = state.pins.filter(x => x !== p);
 }
 if (nt && !nt.n.text.trim()) {
@@ -2751,7 +2768,7 @@ if (JSON.stringify(before) !== JSON.stringify(after)) {
 const apply = value => { if (value) state.countries[key] = JSON.parse(JSON.stringify(value)); else delete state.countries[key]; };
 const focused = document.activeElement;
 const mergeKey = focused?.matches('#cv-editor input, #cv-editor textarea') ? `country:${key}:${editSession}` : null;
-rememberAction({ mergeKey, undo() { apply(before); }, redo() { apply(after); } });
+rememberAction({ label: "国メモの編集", mergeKey, undo() { apply(before); }, redo() { apply(after); } });
 }
 cvBaseline = after;
 }
@@ -3966,6 +3983,7 @@ const card = h('article', { class: 'rk-card st-item', 'data-id': it.id },
 h('button', { class: 'st-open', type: 'button', onclick: () => openStatDetail(it.id) },
 h('strong', {}, it.name), it.categoryLabel ? h('small', {}, it.categoryLabel) : null, h('span', { class: 'st-chips' }, ...chips)));
 if (state.edit) card.append(h('div', { class: 'rk-actions' },
+...metrics.map(m => statButton(m.name + '・再取得', () => { st.itemId = it.id; st.metric = m.id; reopenStatAi(it.id, m.id); })),
 statButton('編集', () => openStatForm({ type: 'item', id: it.id })),
 statButton('削除', () => deleteStatItem(it.id), ' danger')));
 list.append(card);
@@ -3998,11 +4016,13 @@ if (!data[mid]) data[mid] = { unit: '', year: '', source: '', ranks: [] };
 st.metric = mid; save(); renderStatDetail();
 }));
 if (!shown.length && other) st.metric = '';
+if (state.edit && statBlock(id, st.metric)) tabs.append(statButton('AIで再取得', () => reopenStatAi(id, st.metric)));
 if (state.edit && statBlock(id, st.metric)) tabs.append(statButton('指標を削除', () => deleteStatMetric(id, st.metric), ' danger'));
 $('btn-add-stat-rank').disabled = !st.metric;
 $('stats-metric-bar').classList.toggle('hidden', !shown.length && !(other && state.edit));
 renderStatRanks();
 }
+function statAllRanks(b) { return [...(b.ranks || []), ...(b.tail || [])].filter((r,i,a) => a.findIndex(x => x.countryKey === r.countryKey) === i).sort((a,b) => (a.rank || 999) - (b.rank || 999)).slice(0,30); }
 function renderStatRanks() {
 const root = $('stats-rank-list'), meta = $('stats-meta'), legend = $('stats-legend');
 root.innerHTML = ''; meta.innerHTML = ''; legend.innerHTML = '';
@@ -4024,11 +4044,11 @@ legend.append(h('span', {}, '多い'), ...pal.map(c => h('i', { style: 'backgrou
 legend.classList.remove('hidden');
 }
 const edit = state.edit;
-const sorted = [...block.ranks].sort((a, b) => (a.rank || 999) - (b.rank || 999)).slice(0, 10);
+const sorted = statAllRanks(block);
 const tbody = h('tbody', {});
 sorted.forEach(r => {
 const col = cls && cls.colorOf(r.countryKey);
-const tr = h('tr', { 'data-key': r.countryKey },
+const tr = h('tr', { 'data-key': r.countryKey, class: 'stat-row rank-' + r.rank + (r.rank > 10 ? ' rank-tail' : '') },
 h('td', { class: 'qt-rank' }, r.rank ? String(r.rank) : '—'),
 h('td', { class: 'qt-name' }, col ? h('i', { class: 'qt-sw', style: 'background:' + col }) : null, countryNameByKey(r.countryKey)),
 h('td', { class: 'qt-val' }, r.value ? rkNumText(r.value) : '—', block.unit ? h('small', {}, ' ' + block.unit) : null));
@@ -4051,6 +4071,7 @@ st.form = { type: 'item', id: o.id || null, back, meta: back === 'detail' && !!i
 d: { name: it ? it.name : '', categoryLabel: it?.categoryLabel || '', unit: b ? b.unit : '', year: b ? b.year : '', source: b ? b.source : '' } };
 } else {
 const b = statBlock(st.itemId, st.metric) || { unit: '', year: '', source: '', ranks: [] };
+if (b.tail?.length) { b.ranks = statAllRanks(b); delete b.tail; }
 const r = o.key ? b.ranks.find(x => x.countryKey === o.key) : null;
 const next = Math.max(0, ...b.ranks.map(x => x.rank || 0)) + 1;
 st.form = { type: 'rank', key: r ? r.countryKey : null, back,
@@ -4160,7 +4181,7 @@ function deleteStatRank(countryKey) {
 const block = statBlock(st.itemId, st.metric);
 if (!block) return;
 if (!confirm('この国のデータを削除しますか？')) return;
-block.ranks = block.ranks.filter(r => r.countryKey !== countryKey);
+block.ranks = statAllRanks(block).filter(r => r.countryKey !== countryKey); delete block.tail;
 syncOneStatToCountry(st.itemId, st.metric);
 save();
 renderStatRanks();
@@ -4239,7 +4260,7 @@ renderAiMetrics();
 bindGeminiSettings();
 }
 const AI_RANK_FETCH = 30;
-const AI_RANK_STATS = 10;
+const AI_RANK_STATS = 30;
 const AI_CATS = {
 '農作物': { field: 'crop', metrics: ['production', 'export', 'import', 'consumption'] },
 '畜産物': { field: 'livestock', metrics: ['heads', 'production', 'export', 'import', 'consumption'] },
@@ -4253,6 +4274,7 @@ const GEM_PRESETS = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-l
 const gemGet = k => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
 const gemSet = (k, v) => { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch { } };
 let aiPreviewPayload = null;
+let aiRefresh = null;
 let aiMetric = 'production';
 function geminiModelList() {
 let list = [];
@@ -4393,8 +4415,22 @@ function geminiConfigured() {
 const cfg = window.WN_GEMINI || {};
 return !!(gemGet(GEM_KEY) || cfg.apiKey || cfg.proxyUrl || (window.WN_FIREBASE && window.WN_FIREBASE.geminiProxyUrl));
 }
+function reopenStatAi(id, metric) {
+const it = state.stats.items[id]; if (!it) return;
+openStatsAiView(); aiRefresh = {id, metric};
+const cat = Object.keys(AI_CATS).find(k => AI_CATS[k].field === it.field) || 'その他';
+$('ai-cat').value = cat; $('ai-item').value = it.name;
+$('ai-custom-cat').value = it.categoryLabel || ''; $('ai-custom-metric').value = metricLabel(metric);
+aiMetric = metric; renderAiMetrics();
+$('btn-ai-fetch').textContent = 'AIで再取得';
+['ai-cat','ai-item','ai-custom-cat','ai-custom-metric'].forEach(k => $(k).disabled = true);
+$('ai-metrics').querySelectorAll('button').forEach(b => b.disabled = true);
+fetchStatsWithAi();
+}
 function openStatsAiView() {
 if (!state.edit) return;
+aiRefresh = null; $('btn-ai-fetch').textContent = 'データを取得';
+['ai-cat','ai-item','ai-custom-cat','ai-custom-metric'].forEach(k => $(k).disabled = false);
 st.view = 'ai';
 renderStats();
 $('ai-preview').classList.add('hidden');
@@ -4405,7 +4441,9 @@ $('ai-keywarn').classList.toggle('hidden', geminiConfigured());
 $('stats-body').scrollTop = 0;
 }
 function closeStatsAiView() {
-st.view = 'list';
+const refresh = aiRefresh; aiRefresh = null;
+st.view = refresh && state.stats.items[refresh.id] ? 'detail' : 'list';
+if (st.view === 'detail') { st.itemId = refresh.id; st.metric = refresh.metric; }
 aiPreviewPayload = null;
 renderStats();
 }
@@ -4416,7 +4454,8 @@ const cat = $('ai-cat')?.value || 'その他';
 const other = cat === 'その他';
 const label = $('ai-custom-metric').value.trim();
 if (other && !label) { showToast('統計の種類を入力してください'); return; }
-const metric = other ? customMetric(label) : aiMetric;
+const refresh = aiRefresh;
+const metric = refresh ? refresh.metric : other ? customMetric(label) : aiMetric;
 const categoryLabel = other ? $('ai-custom-cat').value.trim() || cat : cat;
 const status = $('ai-status');
 const btn = $('btn-ai-fetch');
@@ -4436,6 +4475,7 @@ status.textContent = '確認できるデータが足りませんでした（' + 
 return;
 }
 if (other) { data.cat = 'その他'; data.categoryLabel = categoryLabel; }
+if (st.view !== 'ai' || refresh !== aiRefresh) return;
 aiPreviewPayload = data;
 renderAiPreview(data);
 status.textContent = (grounded ? 'Google検索で確認した結果です。' : 'Google検索なし（無料枠）で取得しました。モデルの知識に基づくので、数値は出典で確かめてください。')
@@ -4589,7 +4629,8 @@ const name = (p.itemName || '').trim();
 if (!name) { showToast('品目名がありません'); return; }
 const mid = p.metric;
 const targetField = Object.hasOwn(AI_CATS, p.cat) ? AI_CATS[p.cat].field : 'other';
-const dup = Object.values(state.stats.items || {}).find(x => x.name === name && x.field === targetField);
+const dup = aiRefresh ? state.stats.items[aiRefresh.id] : Object.values(state.stats.items || {}).find(x => x.name === name && x.field === targetField);
+if (aiRefresh && (!dup || mid !== aiRefresh.metric)) return;
 if (dup) {
 const had = state.stats.data[dup.id] && state.stats.data[dup.id][mid];
 const msg = had ? `「${name}」の${metricLabel(mid)}は登録済みです。AIの結果で置き換えますか？`
@@ -4878,7 +4919,7 @@ st.marks = [];
 const f = byKey.get(m.key), pt = f && labelPoint(f);
 if (pt) st.marks.push({ n: m.n, pt });
 });
-const gs = root.selectAll('g.rmark').data(st.marks).enter().append('g').attr('class', d => 'rmark r' + d.n);
+const gs = root.selectAll('g.rmark').data(st.marks).enter().append('g').attr('class', d => 'rmark r' + d.n + (d.n > 10 ? ' rank-tail' : ''));
 gs.append('circle').attr('r', 11);
 gs.append('text').attr('y', 0.5).text(d => String(d.n));
 positionMarks();
@@ -4892,7 +4933,7 @@ root.selectAll('g.rmark').attr('transform', d => `translate(${(x + d.pt[0] * k).
 function applyStatsMap(block, field) {
 const first = !st.quizMapOn;
 if (first) st.savedTf = { ...state.transform };
-const ch = applyQuizMapMode((block.ranks || []).concat(Array.isArray(block.tail) ? block.tail : []), field, 10);
+const ch = applyQuizMapMode((block.ranks || []).concat(Array.isArray(block.tail) ? block.tail : []), field, 30);
 $('app')?.classList.add('stats-map');
 if (first) requestAnimationFrame(() => requestAnimationFrame(fitStatsMap));
 return ch;
@@ -6204,7 +6245,7 @@ refreshPinShare(p); renderPins(); saveSoon();
 });
 $('pin-memo').addEventListener('input', () => {
 const p = curPin(); if (!p || !state.edit) return;
-recordPinField(p, 'memo', $('pin-memo').value); saveSoon();
+recordPinField(p, 'memo', $('pin-memo').value); renderPins(); saveSoon();
 });
 $('btn-save-pin').onclick = () => { if (!state.edit) return; save(); closeMemo(); };
 $('btn-delete-pin').onclick = () => {
@@ -6247,7 +6288,7 @@ b.dataset.kind = k.id; b.textContent = k.name;
 b.onclick = () => {
 const p = curPin(); if (!p || !state.edit || isReflected(p) || (!isHistory() && k.id === 'ruin')) return;
 const before = p.kind, after = k.id;
-if (before !== after) perform({ undo() { p.kind = before; }, redo() { p.kind = after; } });
+if (before !== after) perform({ label: "ピンの種類変更", undo() { p.kind = before; }, redo() { p.kind = after; } });
 markKinds();
 };
 kc.appendChild(b);
@@ -6773,6 +6814,7 @@ if (done.length) {
 let first = true;
 comp = {
 loco: true,
+label: `LOCOの操作（${done.length}件）`,
 redo() { if (first) { first = false; return; } done.forEach(a => a.redo()); },
 undo() { [...done].reverse().forEach(a => a.undo()); }
 };
@@ -6987,12 +7029,12 @@ if (!cv || !hit || !chat) return;
 loco.started = true;
 const g = cv.getContext('2d');
 let W = innerWidth, H = innerHeight, dpr = 1;
-const SNAP = 85, DETACH = 120, R = 25, INK = '#23252f', STAR = '#5f6380';
+const SNAP = 65, DETACH = 120, R = 25, INK = '#23252f', STAR = '#5f6380';
 let x = 60, y = H * 0.55, r = 13, vx = 0, vy = 0, vr = 0, tx = x, ty = y, perch = 1, mem = 0, vm = 0, edgeX = x;
 let by = H, bl = 0, br = W, bar = { top: H, l: 0, r: W, el: null };
 const DOCK_MARGIN = 92, FREE_X = 53, FREE_Y = 49;
 let down = false, px = 0, py = 0, ox = 0, oy = 0, last = 0, travel = 0, t0 = 0, stuckAtDown = false, justSnapped = false, dragT = 0;
-let raf = 0, idle = 0, err = 1;
+let raf = 0, idle = 0, err = 1, bounceT = -1e9;
 let expr = 'normal', exprT = 0, lastAct = performance.now(), blinkT = -1e9, drawnExpr = '', hitSig = '';
 const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
 function probeBar() {
@@ -7059,7 +7101,7 @@ return 'normal';
 }
 function update(dt) {
 syncBar();
-if (down) checkSnap();
+if (down && (travel > 8 || performance.now() - t0 > 300)) checkSnap();
 const dist = by - ty;
 const stretch = perch && down ? clampN((dist - SNAP) / (DETACH - SNAP), 0, 1) : 0;
 const goalR = perch ? 13 + 3 * stretch * stretch : R;
@@ -7068,7 +7110,8 @@ if (perch) {
 goalX = spanHi() > spanLo() ? clampN(tx, spanLo(), spanHi()) : (bl + br) / 2;
 goalY = dockY(goalR, stretch);
 } else { goalX = freeX(tx); goalY = freeY(ty); }
-if (justSnapped) { vy = 0; justSnapped = false; }
+if (justSnapped) { vy = 0; bounceT = performance.now(); justSnapped = false; }
+if (perch) { const t = (performance.now() - bounceT) / 1000; if (t < .55) goalY -= 9 * Math.abs(Math.sin(t * 20)) * Math.exp(-t * 6); }
 if (perch) {
 vy += (1600 * (goalY - y) - 2 * Math.sqrt(1600) * .85 * vy) * dt;
 vx += (440 * (goalX - x) - 38 * vx) * dt;
@@ -7086,10 +7129,11 @@ const cx = freeX(x), cy = freeY(y);
 if (cx !== x) { x = cx; vx = 0; }
 if (cy !== y) { y = cy; vy = 0; }
 }
-const want = perch ? 1 + .16 * stretch : 0;
+const near = down && performance.now() - t0 > 250 && tx > bl - 25 && tx < br + 25 ? clampN(1 - Math.max(0, by - ty) / 155, 0, 1) : 0;
+const want = perch ? 1 + .16 * stretch : near;
 vm += (480 * (want - mem) - 37 * vm) * dt;
 mem = clampN(mem + vm * dt, 0, 1.16);
-if (perch) edgeX += (x - edgeX) * Math.min(1, dt * 35);
+if (perch || near) edgeX += (dockX(x) - edgeX) * Math.min(1, dt * 35);
 err = Math.abs(goalX - x) + Math.abs(goalY - y) + Math.abs(goalR - r) + Math.abs(want - mem) * 10 + (perch ? Math.abs(x - edgeX) : 0) + Math.abs(bar.top - by)
 + Math.abs(vx) + Math.abs(vy) + Math.abs(vr) + Math.abs(vm) * 10;
 }
@@ -7105,15 +7149,17 @@ function draw() {
 g.clearRect(0, 0, W, H);
 const now = performance.now(), e = exprNow(); drawnExpr = e;
 if (mem > .012) {
-const yy = by, length = 43 + 42 * mem, amp = 4 + 17 * mem, ex0 = dockX(edgeX);
+const yy = by - .7, ex0 = dockX(edgeX), length = Math.max(0, Math.min(43 + 42 * mem, ex0 - bl - 12, br - ex0 - 12)), amp = 4 + 17 * mem;
+const pull = down ? clampN((by - y) * .65, 0, 75) * (perch ? .45 : mem) : 0;
+g.save(); g.beginPath(); g.rect(bl + 12, 0, Math.max(0, br - bl - 24), Math.max(0, yy)); g.clip();
 g.beginPath();
 g.moveTo(ex0 - length, yy);
-g.bezierCurveTo(ex0 - length * .38, yy, ex0 - length * .25, yy - amp, ex0, yy - amp);
-g.bezierCurveTo(ex0 + length * .25, yy - amp, ex0 + length * .38, yy, ex0 + length, yy);
+g.bezierCurveTo(ex0 - length * .38, yy, ex0 - length * .25, yy - amp - pull, ex0, yy - amp - pull);
+g.bezierCurveTo(ex0 + length * .25, yy - amp - pull, ex0 + length * .38, yy, ex0 + length, yy);
 g.closePath();
 const m = g.createLinearGradient(0, yy, 0, yy - amp);
 m.addColorStop(0, 'rgba(43,42,44,.95)'); m.addColorStop(1, 'rgba(31,30,32,.9)');
-g.fillStyle = m; g.globalAlpha = Math.min(1, mem * 1.5); g.fill(); g.globalAlpha = 1;
+g.fillStyle = m; g.globalAlpha = Math.min(1, mem * 1.5); g.fill(); g.globalAlpha = 1; g.restore();
 }
 g.save();
 const sc = Math.max(.12, r / R);
@@ -7209,9 +7255,9 @@ loco.wake();
 });
 function end(e) {
 if (!down) return;
-checkSnap(); down = false;
+if (travel > 8 || performance.now() - t0 > 300) checkSnap(); down = false; lastAct = performance.now();
 if (!perch) { tx = clampN(tx, 26, W - 26); ty = clampN(ty, 32, H - 32); }
-const tap = e.type === 'pointerup' && travel < 8 && performance.now() - t0 < 600 && !stuckAtDown && !perch;
+const tap = e.type === 'pointerup' && travel < 8 && performance.now() - t0 < 600 ;
 savePos(); loco.wake();
 if (tap) { if (loco.chatOpen) locoCloseChat(); else locoOpenChat(); }
 }
@@ -7230,6 +7276,7 @@ const blinkLoop = () => setTimeout(() => { if (loco.on && !document.hidden) { bl
 blinkLoop();
 setInterval(() => {
 if (!loco.on || document.hidden) return;
+if (!down && !perch && !loco.chatOpen && !loco.busy && performance.now() - lastAct > 20000) { perch = 1; tx = dockX(x); ty = by; justSnapped = true; savePos(); loco.wake(); }
 const b = probeBar();
 if (Math.abs(b.top - by) > .5 || Math.abs(b.l - bl) > 1 || Math.abs(b.r - br) > 1 || exprNow() !== drawnExpr) loco.wake();
 }, 300);
