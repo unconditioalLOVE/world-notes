@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>WORLD NOTES</title>
-  <link rel="stylesheet" href="style.css?v=86" />
+  <link rel="stylesheet" href="style.css?v=87" />
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 </head>
 <body>
@@ -382,13 +382,24 @@
           </div>
           <div id="sync-account" class="hidden">
             <p class="acc-user"><span class="acc-user-k">ログイン中</span><span id="sync-user"></span></p>
-            <div class="acc-btns">
-              <button id="btn-sync-now" class="chip-btn">今すぐ同期</button>
-              <button id="btn-sync-force" class="primary-btn">クラウドへ上書き</button>
-              <button id="btn-sync-pull" class="chip-btn">クラウドから上書き</button>
-              <button id="btn-sync-history" class="chip-btn">保存履歴・復元</button>
-              <button id="btn-sync-local-history" class="chip-btn">端末の退避データを取得</button>
+            <p class="sync-help">編集後に自動保存し、別の端末で開くと最新の内容を確認します。</p>
+            <div class="acc-btns sync-stack">
+              <button id="btn-sync-now" class="primary-btn">今すぐ同期</button>
             </div>
+            <div id="sync-choice" class="sync-choice hidden">
+              <h4>どちらのデータを使いますか？</h4>
+              <p>選ばなかった内容も、上書き前に退避します。</p>
+              <div class="sync-option"><strong>この端末のデータ</strong><p id="sync-choice-local"></p><button id="sync-use-local" class="chip-btn">この端末の内容を使う</button></div>
+              <div class="sync-option"><strong>クラウドのデータ（別端末の保存内容）</strong><p id="sync-choice-cloud"></p><button id="sync-use-cloud" class="chip-btn">クラウドの内容を使う</button></div>
+            </div>
+            <div class="acc-btns sync-stack"><button id="btn-sync-history" class="chip-btn">保存履歴・復元</button></div>
+            <details class="sync-details"><summary>詳細設定・手動上書き</summary>
+              <div class="acc-btns sync-stack">
+                <button id="btn-sync-force" class="chip-btn">この端末からクラウドへ上書き</button>
+                <button id="btn-sync-pull" class="chip-btn">クラウドからこの端末へ上書き</button>
+                <button id="btn-sync-local-history" class="chip-btn">端末の退避データを取得</button>
+              </div>
+            </details>
             <p id="sync-overwrite-at" class="acc-overwrite-at" aria-live="polite"></p>
             <button id="btn-sync-out" class="acc-link danger" type="button">ログアウト</button>
           </div>
@@ -685,6 +696,6 @@
   <div id="stamp-backdrop" class="hidden"></div>
   <div id="stamp-menu" class="hidden" role="listbox" aria-label="スタンプ一覧"></div>
   <script src="firebase-config.js"></script>
-  <script src="app.js?v=86"></script>
+  <script src="app.js?v=87"></script>
 </body>
 </html>

@@ -1704,3 +1704,17 @@ body.wn-work-theme #edit-badge i { background:#35866c; }
 body.wn-work-theme #work-layer-badge { background:#23252f; color:#fff; border-color:#50535e; }
 body.wn-work-theme #work-layer-badge #active-layer-name { color:#fff; }
 #work-layer-badge #active-layer-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+/* v87: responsive sync panel; destructive actions are secondary */
+#sync-account { min-width:0; max-width:100%; overflow-wrap:anywhere; }
+#sync-account .sync-stack { display:flex; flex-direction:column; align-items:stretch; gap:8px; }
+#sync-account .sync-stack > button, #sync-account .sync-option button { box-sizing:border-box; width:100%; max-width:100%; min-width:0; flex:none; height:auto; min-height:44px; padding:10px 8px; white-space:normal; overflow-wrap:anywhere; line-height:1.4; }
+#sync-account #btn-sync-force { flex:none; order:0; background:transparent; color:inherit; font-weight:normal; }
+#sync-account #btn-sync-now { flex:none; }
+.sync-help,.sync-choice p { font-size:12px; line-height:1.55; margin:8px 0; }
+.sync-choice { border:1px solid #d6a65b; border-radius:12px; padding:10px; margin-top:12px; }
+.sync-choice h4 { font-size:14px; margin:0; }
+.sync-option { border:1px solid #aaa; border-radius:9px; margin-top:8px; padding:10px; font-size:13px; min-width:0; }
+.sync-details { margin-top:14px; font-size:13px; }
+.sync-details summary { cursor:pointer; padding:8px 0; }
+#sync-account button:disabled { opacity:.5; }

@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const W = 1000;
-const BUILD = '2026-12-04-v86';
+const BUILD = '2026-12-04-v87';
 const KEY = 'world-notes-v4';
 const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
 const TAP_DIST = 8;
@@ -6388,6 +6388,8 @@ $('btn-sync-signup').onclick = () => authAct('signup');
 $('btn-sync-out').onclick = () => { if (sync.auth && confirm('ログアウトしますか？（この端末のデータは残ります）')) sync.auth.signOut(); };
 $('btn-sync-now').onclick = () => syncNow(true);
 $('btn-sync-force').onclick = () => manualPush();
+$('sync-use-local').onclick=()=>chooseSyncSide('local');
+$('sync-use-cloud').onclick=()=>chooseSyncSide('cloud');
 for (const [id,label,action] of [['btn-sync-pull','クラウドから上書き',()=>syncNow(true,true)],['btn-sync-history','保存履歴・復元',()=>showSyncHistory()],['btn-sync-local-history','端末の退避データを取得',()=>downloadLocalArchive()]]) { let b=$(id); if(!b){b=document.createElement('button');b.id=id;b.className='chip-btn';b.textContent=label;$('btn-sync-force').parentElement.append(b);} b.onclick=action; }
 $('btn-update').onclick = () => { if (!sync.busy && !sync.pulling && save()) location.reload(); };
 rebuildPatternChips();
@@ -6414,7 +6416,7 @@ function renderSyncPanel() {
 const T = {
 unconfigured: '未設定です。firebase-config.js に Firebase の設定値を入れると使えます。',
 signedout: 'ログイン後、自動同期が使えます。',
-ready: 'ログイン中・自動同期（編集停止10秒後）', conflict: '競合：' + sync.extra,
+ready: 'ログイン中・自動同期（編集停止10秒後）', conflict: '同期を保留中：' + sync.extra,
 syncing: '同期中…', ok: '同期済み ' + sync.extra,
 offline: 'オフラインです（オンラインにしてから「同期」を押してください）', error: '同期エラー：' + sync.extra
 };
@@ -6422,6 +6424,9 @@ $('sync-status').textContent = (T[sync.status] || '') + (sync.user && dirty() &&
 $('sync-login').classList.toggle('hidden', !!sync.user || sync.status === 'unconfigured');
 $('sync-account').classList.toggle('hidden', !sync.user);
 $('sync-user').textContent = sync.user ? sync.user.email : '';
+const choice=$('sync-choice'); if(choice){choice.classList.toggle('hidden',!sync.conflict || !sync.choice); if(sync.choice){$('sync-choice-local').textContent=sync.choice.local;$('sync-choice-cloud').textContent=sync.choice.cloud; $('sync-use-cloud').disabled=!sync.choice.rev || sync.busy; $('sync-use-local').disabled=sync.busy;}}
+for(const id of ['btn-sync-now','btn-sync-force','btn-sync-pull']) if($(id)) $(id).disabled=sync.busy;
+
 const at = sync.user ? Number(lsGet('wn-overwrite-at:' + sync.user.uid, '0')) : 0;
 $('sync-overwrite-at').textContent = at > 0 && Number.isFinite(at) ? '最終上書き：' + new Date(at).toLocaleString('ja-JP', {year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}) : '最終上書き：未確認';
 }
@@ -6429,6 +6434,14 @@ $('sync-overwrite-at').textContent = at > 0 && Number.isFinite(at) ? '最終上�
 const dirty = () => lsGet('wn-sync-dirty','0') === '1';
 const modeHasData = m => m.pins.length || Object.keys(m.countries).length || m.folders.length || m.layers.length > 1 || m.layers.some(l => l.strokes.length || l.fills.length || l.stamps.length || l.texts.length || l.notes.length);
 const hasLocalData = () => lsGet('wn-pristine','0') !== '1' && (dirty() || !!lsGetSafe(KEY) || modeHasData(geography()) || modeHasData(history()) || Object.values(state.rankings).some(e => e.items.length));
+function comparableSnapshot(d) {
+const clean=(x,path=[])=>{if(Array.isArray(x))return x.map((v)=>clean(v,path));if(x&&typeof x==='object'){const o={};for(const k of Object.keys(x).sort()){if(k==='_bb'||(k==='open'&&path.at(-1)==='folders'))continue;o[k]=clean(x[k],[...path,k]);}return o;}return x;};
+return JSON.stringify(clean(d));
+}
+function snapshotSummary(d){return `地理：国メモ ${Object.keys(d.countries||{}).length}か国・ピン ${(d.pins||[]).length}・レイヤー ${(d.layers||[]).length} ／ 世界史：国メモ ${Object.keys(d.history?.countries||{}).length}か国・ピン ${(d.history?.pins||[]).length}・レイヤー ${(d.history?.layers||[]).length}`;}
+function offerSyncChoice(h,d,message){sync.conflict=true;sync.choice={rev:h?.rev||0,local:snapshotSummary(fullPayload()),cloud:d?snapshotSummary(d)+' ／ 保存 '+new Date(h.at||h.rev).toLocaleString('ja-JP'):'クラウドに保存なし',localSig:signature()};setSyncStatus('conflict',message);}
+function adoptRevision(h){sync.rev=h.rev;sync.lastN=h.n;localStorage.setItem('wn-sync-rev',String(h.rev));localStorage.setItem('wn-sync-dirty','0');localStorage.setItem('wn-pristine','0');sync.conflict=false;sync.choice=null;setSyncStatus('ok',hhmm());}
+async function chooseSyncSide(side){const c=sync.choice;if(!c||sync.busy)return;await syncNow(true,side==='cloud',side==='local',c);}
 const remoteBlocked = () => !!cur || !!lasso || !!state.textSel || ptrs.size > 0 || (g && g.type !== 'none') || (state.edit && ['pin','country','note'].includes(state.panel));
 function markDirty() { sync.ver++; localStorage.setItem('wn-sync-dirty','1'); localStorage.setItem('wn-pristine','0'); refreshSaveStatus(); }
 function queueSync() {
@@ -6491,7 +6504,7 @@ return out.length?'\n失われる項目：\n'+out.join('\n'):'';
 function severeLoss(a,b){for(const [x,y] of [[a,b],[a.history||{},b.history||{}]]){for(const [before,after] of [[Object.keys(x.countries||{}).length,Object.keys(y.countries||{}).length],[(x.pins||[]).length,(y.pins||[]).length],[(x.layers||[]).length,(y.layers||[]).length]])if(before>0&&(after===0||(before>=5&&after<before/2)))return true;}return false;}
 async function push(ref,expected,force=false) {
 activeSession(ref); if(!sync.initialized || !save()) throw Error('端末保存または初期同期が未完了です');
-const v=sync.ver, payload=JSON.parse(JSON.stringify(fullPayload())), encoded=await encodeSnapshot(payload);
+const v=sync.ver, pushSig=signature(), payload=JSON.parse(JSON.stringify(fullPayload())), encoded=await encodeSnapshot(payload);
 const n=Math.max(1,Math.ceil(encoded.raw.length/SYNC_CH)); if(n>30)throw Error('データが大きすぎます。バックアップを出力してください');
 activeSession(ref);
 const result=await sync.db.runTransaction(async tx=>{
@@ -6521,8 +6534,8 @@ const head={rev,n,at,by:DEVICE,format:encoded.format,slot:old?slot:-1}; tx.set(r
 });
 activeSession(ref); sync.rev=result.rev; sync.lastN=n;
 localStorage.setItem('wn-sync-rev',String(result.rev));
-if(sync.ver===v && signature()===saved) localStorage.setItem('wn-sync-dirty','0');
-lsSet('wn-overwrite-at:'+sync.user.uid,result.at); sync.conflict=false; setSyncStatus('ok',hhmm());
+if(sync.ver===v && signature()===pushSig) localStorage.setItem('wn-sync-dirty','0'); else localStorage.setItem('wn-sync-dirty','1');
+lsSet('wn-overwrite-at:'+sync.user.uid,result.at); sync.conflict=false; sync.choice=null; setSyncStatus('ok',hhmm());
 }
 async function pullFrom(ref,h,manual=false) {
 const v=sync.ver, before=signature(), d=await readSnapshot(ref,h);
@@ -6541,12 +6554,12 @@ applyAllData(d); state.rankings=cleanRankings(d.rankings); state.stats=cleanStat
 saved=signature(); sync.rev=h.rev; sync.lastN=h.n;
 localStorage.setItem('wn-sync-rev',String(h.rev));localStorage.setItem('wn-sync-dirty','0');localStorage.setItem('wn-pristine','0');
 lsSet('wn-overwrite-at:'+sync.user.uid,h.at||0);
-sync.conflict=false;sync.initialized=true;
+sync.conflict=false;sync.choice=null;sync.initialized=true;
 if(typeof invalidateStrokeCache==='function')invalidateStrokeCache();
 if(dataReady){refreshModeMap();updateUI();if(state.panel==='layer')renderLayers();if(state.panel==='stats'){st.view='list';st.itemId=null;renderStats();}}
 setSyncStatus('ok',hhmm());return true;
 }
-async function syncNow(toast=false, manual=false, force=false) {
+async function syncNow(toast=false, manual=false, force=false, choice=null) {
 if(!sync.on || !sync.ref){if(toast)showToast('ログインしてください');return;}
 if(sync.busy||sync.pulling){if(toast)showToast('同期処理中');return;}
 clearTimeout(sync.timer);sync.timer=null;
@@ -6556,6 +6569,7 @@ if(navigator.onLine===false)throw Error('オフライン');
 if(!manual&&!force&&(!!cur||!!lasso||!!state.textSel||ptrs.size>0||(g&&g.type!=='none'))){setSyncStatus('ready');return;}
 if(!localReadFailed && !save())throw Error('端末保存に失敗しました');
 const h=await readHead(ref);activeSession(ref);
+if(choice && ((h?.rev||0)!==choice.rev || signature()!==choice.localSig)){sync.choice=null;sync.conflict=false;throw Error('内容が変わりました。今すぐ同期で再確認してください');}
 const first=!sync.initialized; sync.initialized=true;
 if(force){
 if(localReadFailed)throw Error('端末データ読み込み失敗');
@@ -6566,19 +6580,19 @@ await push(ref,h?.rev||0,true);
 } else if(manual){if(!h)throw Error('クラウドに保存がありません'); await pullFrom(ref,h,true);}
 else if(!h){
 if(sync.rev>0)throw Error('クラウドの保存が見つかりません。自動上書きを停止しました');
-if(first && hasLocalData()){sync.conflict=true;setSyncStatus('conflict','クラウドに保存がありません。端末の内容を保存する場合は手動でクラウドへ上書きしてください');}
+if(first && hasLocalData()){offerSyncChoice(null,null,'この端末の内容をクラウドに保存しますか？');}
 else if(dirty()&&hasLocalData()&&!localReadFailed)await push(ref,0);else setSyncStatus('ready');
 } else if(sync.rev===0 || localReadFailed || lsGet('wn-pristine','0')==='1'){
-if(hasLocalData()&&!localReadFailed){sync.conflict=true;setSyncStatus('conflict','初回ログイン：端末にもデータがあります。手動で方向を選択してください');}
+if(hasLocalData()&&!localReadFailed){const d=await readSnapshot(ref,h);activeSession(ref);const latest=await readHead(ref);activeSession(ref);if(latest?.rev!==h.rev)throw Error('クラウドが更新されました。再同期してください');if(comparableSnapshot(d)===comparableSnapshot(fullPayload()) && signature()===saved)adoptRevision(h);else offerSyncChoice(h,d,'初回同期：使用するデータを選んでください。');}
 else await pullFrom(ref,h);
 } else if(h.rev!==sync.rev){
-if(dirty()){sync.conflict=true;setSyncStatus('conflict','別端末に新しいデータがあります。両方を保持しています');}
+if(dirty()){const d=await readSnapshot(ref,h);activeSession(ref);const latest=await readHead(ref);activeSession(ref);if(latest?.rev!==h.rev)throw Error('クラウドが更新されました。再同期してください');if(comparableSnapshot(d)===comparableSnapshot(fullPayload()) && signature()===saved)adoptRevision(h);else offerSyncChoice(h,d,'両方に変更があります。使用するデータを選んでください。');}
 else await pullFrom(ref,h);
-} else if(dirty()) {if(!sync.conflict)await push(ref,h.rev);else setSyncStatus('conflict','手動で同期方向を選択してください');}
+} else if(dirty()) {sync.conflict=false;await push(ref,h.rev);}
 else {sync.conflict=false;setSyncStatus('ok',hhmm());}
 if(toast)showToast(sync.status==='ok'?'同期完了':sync.extra||'同期状態を確認してください');
-} catch(e){console.error('[sync]',e);if(sync.ref===ref){if(e.code==='wn-loss-guard')sync.conflict=true;setSyncStatus(sync.conflict?'conflict':navigator.onLine===false?'offline':'error',e.message);if(toast)showToast(e.message);}}
-finally{if(sync.ref===ref){sync.busy=false;sync.pulling=false;if(sync.status==='syncing')setSyncStatus('ready');refreshSaveStatus();if(sync.status==='ok'||sync.status==='ready')queueSync();}}
+} catch(e){console.error('[sync]',e);if(sync.ref===ref){if(e.code==='wn-loss-guard'){sync.conflict=true;try{const h=await readHead(ref);const d=h?await readSnapshot(ref,h):null;activeSession(ref);offerSyncChoice(h,d,'データが大幅に減っています。使用するデータを確認してください。');}catch(_){} }setSyncStatus(sync.conflict?'conflict':navigator.onLine===false?'offline':'error',e.message);if(toast)showToast(e.message);}}
+finally{if(sync.ref===ref){sync.busy=false;sync.pulling=false;if(sync.status==='syncing')setSyncStatus('ready');renderSyncPanel();refreshSaveStatus();if(sync.status==='ok'||sync.status==='ready')queueSync();}}
 }
 function manualPush(){return syncNow(true,false,true);}
 async function showSyncHistory(){
@@ -6596,7 +6610,7 @@ sync.rev=lsGet('wn-sync-user','')===user.uid?(+lsGet('wn-sync-rev','0')||0):0;
 if(lsGet('wn-sync-user','')!==user.uid){localStorage.setItem('wn-sync-rev','0');localStorage.setItem('wn-sync-user',user.uid);}
 sync.on=true;sync.initialized=false;sync.conflict=false;setSyncStatus('ready');await syncNow(false);
 }
-function stopSync(){sync.on=false;sync.user=null;sync.ref=null;sync.initialized=false;sync.conflict=false;sync.busy=false;sync.pulling=false;clearTimeout(sync.timer);sync.timer=null;setSyncStatus('signedout');}
+function stopSync(){sync.on=false;sync.user=null;sync.ref=null;sync.initialized=false;sync.conflict=false;sync.choice=null;sync.busy=false;sync.pulling=false;clearTimeout(sync.timer);sync.timer=null;setSyncStatus('signedout');}
 const loadScript = src => new Promise((res, rej) => {
 const el = document.createElement('script');
 el.src = src; el.onload = res; el.onerror = () => rej(new Error('Firebaseを読み込めません'));
@@ -6731,7 +6745,7 @@ initSync();
 setTimeout(checkUpdate, 4000);
 setInterval(checkUpdate, 5 * 60 * 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkUpdate(); syncNow(false); } });
-window.addEventListener('focus', checkUpdate);
+window.addEventListener('focus', () => {checkUpdate(); if(!document.hidden)syncNow(false);});
 }
 const LOCO_ON = 'wn-loco', LOCO_POS = 'wn-loco-pos';
 const loco = { on: false, chatOpen: false, brain: null, started: false, wake: () => {}, sleep: () => {}, placeChat: () => {}, log: [] };
@@ -7358,7 +7372,7 @@ const dot=$('cloud-save-dot'), btn=$('work-overwrite'); if(!dot||!btn)return;
 const clean=!!sync.user && sync.rev>0 && lsGet('wn-sync-user','')===sync.user.uid && lsGet('wn-sync-dirty','0')!=='1' && localStatus!=='未保存の変更あり' && localStatus!=='端末への保存に失敗' && !sync.busy && !sync.pulling && !['syncing','error','offline','conflict'].includes(sync.status) && sync.initialized;
 const label=clean?'同期完了':sync.busy?'同期中':sync.status==='conflict'?'同期競合':localStatus==='端末への保存に失敗'?'端末保存失敗':'クラウド未保存';
 dot.setAttribute('fill',clean?'#53b67a':'#e99b42');
-btn.setAttribute('aria-label','上書き：'+label);btn.title=label;const caption=btn.querySelector('span');if(caption)caption.textContent=label;
+btn.setAttribute('aria-label','同期：'+label);btn.title=label;const caption=btn.querySelector('span');if(caption)caption.textContent=label;
 }
 function renderSizeTicks(){const el=$('size-ticks');if(!el)return;const k=sizeKey();el.classList.toggle('hidden',k==='text');$('size-slider').classList.toggle('hidden',k!=='text');$('size-px').classList.toggle('hidden',k!=='text');if(k==='text')return;const i=steps.reduce((best,v,j)=>Math.abs(v-state.sizeT[k])<Math.abs(steps[best]-state.sizeT[k])?j:best,0);el.replaceChildren(...steps.map((v,j)=>h('button',{type:'button',class:j===i?'chosen':'','aria-label':String(j+1),'aria-pressed':String(j===i),onclick:()=>{$('size-slider').value=v;$('size-slider').dispatchEvent(new Event('input'));}},h('i',{}),h('span',{},j===i?String(j+1):''))));}
 function bindSizeTickDrag(){
@@ -7379,7 +7393,7 @@ function templateBlocks(blocks){return blocks.map(b=>{const x=JSON.parse(JSON.st
 function templateMenu(){if(!state.edit||!state.selectedCountryKey)return;const dlg=$('template-dialog'), list=$('template-list');list.replaceChildren();const entries=templates();entries.forEach((t,i)=>{const row=h('div',{class:'template-row'},h('button',{type:'button',class:'chip-btn',onclick:()=>{const e=cvEntry(true);if(!e)return;if(e.blocks?.length&&!confirm('既存の内容を残して末尾に追加しますか？'))return;const bs=templateBlocks(t.blocks), offset=cvBottom();for(const b of bs)b.y+=offset?offset+CV_GAP:0;(e.blocks=e.blocks||[]).push(...bs);cvCommit();renderCanvas();dlg.close();}},t.name),h('button',{type:'button',class:'chip-btn danger',onclick:()=>{if(confirm('テンプレートを削除しますか？')){entries.splice(i,1);lsSet('wn-country-templates',JSON.stringify(entries));dlg.close();templateMenu();}}},'削除'));list.append(row);});dlg.showModal();}
 function initWorkExtras(){
 $('work-toggle').checked=workMode;$('work-toggle').onchange=e=>{workMode=e.target.checked;lsSet('wn-work-mode',workMode?'1':'0');updateUI();};
-$('work-overwrite').onclick=()=>{if(!sync.user){showToast('通常表示のアカウントからログインしてください');return;}$('btn-sync-force').click();};$('work-backup').onclick=()=>$('btn-export').click();
+$('work-overwrite').onclick=()=>{if(!sync.user){showToast('通常表示のアカウントからログインしてください');return;}$('btn-sync-now').click();};$('work-backup').onclick=()=>$('btn-export').click();
 $('pin-filter').onchange=e=>{pinFilter=e.target.value;renderPins();};
 for(const k of ['pen','eraser']){const v=Number(lsGet('wn-size-'+k,'66'));state.sizeT[k]=steps.reduce((a,b)=>Math.abs(b-v)<Math.abs(a-v)?b:a,steps[0]);}
 for(const id of ['color-picker','text-color-picker','fill-color','solid-color']){const el=$(id);el.addEventListener('change',()=>rememberColor('map',el.value));const b=h('button',{type:'button',class:'chip-btn recent-map',onclick:()=>openColors(b,'map',v=>{el.value=v;el.dispatchEvent(new Event('input'));})},'履歴');el.after(b);}
