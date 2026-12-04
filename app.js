@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const W = 1000;
-const BUILD = '2026-12-04-v79';
+const BUILD = '2026-12-04-v86';
 const KEY = 'world-notes-v4';
 const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
 const TAP_DIST = 8;
@@ -546,7 +546,8 @@ showToast._t = setTimeout(() => t.classList.add('hidden'), 2400);
 const sync = { on: false, user: null, db: null, auth: null, ref: null, rev: 0, lastN: 0, timer: null, busy: false, pulling: false, ver: 0, status: 'signedout', extra: '' };
 let saveTimer = null;
 let restoring = false;
-function saveSoon() { setLocalStatus("未保存の変更あり"); clearTimeout(saveTimer); saveTimer = setTimeout(save, 300); }
+let localReadFailed = false;
+function saveSoon() { clearTimeout(sync.timer); setLocalStatus("未保存の変更あり"); clearTimeout(saveTimer); saveTimer = setTimeout(save, 300); }
 function blankLayer(name) {
 return { id: 'L' + uid(), name, visible: true, strokes: [], fills: [], stamps: [], texts: [], notes: [], folderId: null };
 }
@@ -682,19 +683,21 @@ const QUIZ_REVIEW_KEY = 'world-notes-quiz-review-v1';
 const modeSignature = m => [m.pins, m.layers, m.folders.map(({ open, ...f }) => f), m.order,
 m.countries, m.guides, m.showRivers, m.showClimate];
 const signature = () => JSON.stringify([modeSignature(geography()), modeSignature(history()), state.rankings, state.stats, state.quizReview]);
+function fullPayload() { return {...notesPayload(), rankings: state.rankings, stats: state.stats, quizReview: state.quizReview || []}; }
 function save() {
-clearTimeout(saveTimer);
-if (restoring) return;
+clearTimeout(saveTimer); saveTimer = null;
+if (restoring || localReadFailed) return false;
 try {
-localStorage.setItem(KEY, JSON.stringify(notesPayload()));
-localStorage.setItem(RANK_KEY, JSON.stringify(state.rankings));
-localStorage.setItem(STATS_KEY, JSON.stringify(state.stats));
-localStorage.setItem(QUIZ_REVIEW_KEY, JSON.stringify(state.quizReview || []));
 const now = signature();
-if (now !== saved) { saved = now; markDirty(); }
-setLocalStatus("端末に保存済み " + new Date().toTimeString().slice(0,5));
-} catch {
-setLocalStatus('端末への保存に失敗'); showToast('保存に失敗しました（容量不足の可能性）');
+if (now !== saved) markDirty();
+localStorage.setItem(KEY, JSON.stringify(fullPayload()));
+saved = now;
+setLocalStatus("端末に保存済み " + hhmm());
+queueSync();
+return true;
+} catch (e) {
+setLocalStatus('端末への保存に失敗'); showToast('保存に失敗しました。再読み込みせずバックアップを出力してください');
+return false;
 }
 }
 function migrateOld(d) {
@@ -722,31 +725,31 @@ above: true, pts
 };
 }).filter(Boolean)
 })).reverse();
-return { pins, layers, countries: {} };
+return { pins, layers, countries: d.countries || {} };
 }
 function load() {
 let d = null, migrated = false;
 try {
 const raw = localStorage.getItem(KEY);
-if (raw) d = JSON.parse(raw);
+if (raw) { d = JSON.parse(raw); if(!d || typeof d!=='object' || !Array.isArray(d.layers)) throw Error('invalid local snapshot'); }
 else {
 const k = OLD_KEYS.find(k => localStorage.getItem(k));
 if (k) { d = migrateOld(JSON.parse(localStorage.getItem(k))); migrated = true; }
 }
-} catch { d = null; }
+} catch { d = null; localReadFailed = true; }
 d = d || {};
 state.mode = lsGetSafe('wn-map-mode') === 'history' ? 'history' : 'geo';
 applyAllData(d);
-try { state.rankings = cleanRankings(JSON.parse(localStorage.getItem(RANK_KEY))); } catch { state.rankings = {}; }
+try { state.rankings = cleanRankings(d.rankings ?? JSON.parse(localStorage.getItem(RANK_KEY))); } catch { state.rankings = {}; }
 let firstStats = false, fresh = false;
 try {
 const raw = localStorage.getItem(STATS_KEY);
-firstStats = raw === null;
+firstStats = d.stats === undefined && raw === null;
 fresh = firstStats && !migrated && !localStorage.getItem(KEY) && !localStorage.getItem(RANK_KEY);
-state.stats = cleanStats(JSON.parse(raw));
+state.stats = cleanStats(d.stats ?? JSON.parse(raw));
 } catch { state.stats = cleanStats(null); }
 try {
-const r = JSON.parse(localStorage.getItem(QUIZ_REVIEW_KEY));
+const r = d.quizReview ?? JSON.parse(localStorage.getItem(QUIZ_REVIEW_KEY));
 state.quizReview = Array.isArray(r) ? r.filter(x => typeof x === 'string') : [];
 } catch { state.quizReview = []; }
 let seeded = false;
@@ -764,7 +767,7 @@ else state.stats.v = 2;
 if (ensureStatsV3()) seeded = true;
 saved = migrated ? null : signature();
 if (migrated || seeded) save();
-if (fresh) { try { localStorage.setItem('wn-pristine', '1'); } catch { } }
+if (fresh) { try { localStorage.setItem('wn-pristine', '1'); localStorage.setItem('wn-sync-dirty','0'); } catch { } }
 }
 function applyData(d) {
 state.pins = (Array.isArray(d.pins) ? d.pins : [])
@@ -6368,15 +6371,14 @@ const f = e.target.files[0]; e.target.value = '';
 if (!f) return;
 try {
 const d = await readBackup(f);
-if (!d || typeof d !== 'object' || !Array.isArray(d.layers)) throw new Error('bad');
+if (!validPayload(d)) throw new Error('bad');
 if (!confirm('現在のデータをバックアップの内容に置き換えますか？')) return;
-const { rankings, stats, quizReview, ...notes } = d;
-restoring = true;
-localStorage.setItem(KEY, JSON.stringify(notes));
-if (rankings !== undefined) localStorage.setItem(RANK_KEY, JSON.stringify(cleanRankings(rankings)));
-if (stats !== undefined) localStorage.setItem(STATS_KEY, JSON.stringify(stats));
-if (quizReview !== undefined) localStorage.setItem(QUIZ_REVIEW_KEY, JSON.stringify(quizReview));
+if(sync.busy || sync.pulling) throw Error('同期中');
+await localArchive(fullPayload());
+if(sync.busy || sync.pulling) throw Error('同期中');
+restoring = true; clearTimeout(sync.timer);
 markDirty();
+localStorage.setItem(KEY, JSON.stringify(d));
 location.reload();
 } catch { restoring = false; showToast('バックアップファイルを読み込めませんでした'); }
 };
@@ -6385,16 +6387,9 @@ $('btn-sync-login').onclick = () => authAct('login');
 $('btn-sync-signup').onclick = () => authAct('signup');
 $('btn-sync-out').onclick = () => { if (sync.auth && confirm('ログアウトしますか？（この端末のデータは残ります）')) sync.auth.signOut(); };
 $('btn-sync-now').onclick = () => syncNow(true);
-$('btn-sync-force').onclick = async () => {
-if (!sync.on) { showToast('同期の準備中です。少し待ってからもう一度お試しください'); return; }
-if (sync.busy || sync.pulling) { showToast('同期処理中です…'); return; }
-if (!confirm('この端末の内容をクラウドに保存します。前に保存した内容は置き換わります。よろしいですか？')) return;
-save();
-markDirty();
-const ok = await push();
-showToast(ok ? '保存しました。他の端末は「今すぐ同期」でこの内容になります' : ('送信失敗：' + (sync.extra || sync.status)));
-};
-$('btn-update').onclick = () => { save(); location.reload(); };
+$('btn-sync-force').onclick = () => manualPush();
+for (const [id,label,action] of [['btn-sync-pull','クラウドから上書き',()=>syncNow(true,true)],['btn-sync-history','保存履歴・復元',()=>showSyncHistory()],['btn-sync-local-history','端末の退避データを取得',()=>downloadLocalArchive()]]) { let b=$(id); if(!b){b=document.createElement('button');b.id=id;b.className='chip-btn';b.textContent=label;$('btn-sync-force').parentElement.append(b);} b.onclick=action; }
+$('btn-update').onclick = () => { if (!sync.busy && !sync.pulling && save()) location.reload(); };
 rebuildPatternChips();
 buildStampUI();
 bindText();
@@ -6418,183 +6413,190 @@ function setSyncStatus(st, extra) { sync.status = st; sync.extra = extra || ''; 
 function renderSyncPanel() {
 const T = {
 unconfigured: '未設定です。firebase-config.js に Firebase の設定値を入れると使えます。',
-signedout: 'ログイン後、上書き（保存）と同期が使えます。どちらもボタンを押した時だけ行います。',
-ready: 'ログイン中。保存は「上書き」、受け取りは「今すぐ同期」を押してください。',
+signedout: 'ログイン後、自動同期が使えます。',
+ready: 'ログイン中・自動同期（編集停止10秒後）', conflict: '競合：' + sync.extra,
 syncing: '同期中…', ok: '同期済み ' + sync.extra,
 offline: 'オフラインです（オンラインにしてから「同期」を押してください）', error: '同期エラー：' + sync.extra
 };
-$('sync-status').textContent = T[sync.status] || '';
+$('sync-status').textContent = (T[sync.status] || '') + (sync.user && dirty() && sync.status!=='syncing' ? ' ／ 端末に未同期の変更あり' : '');
 $('sync-login').classList.toggle('hidden', !!sync.user || sync.status === 'unconfigured');
 $('sync-account').classList.toggle('hidden', !sync.user);
 $('sync-user').textContent = sync.user ? sync.user.email : '';
 const at = sync.user ? Number(lsGet('wn-overwrite-at:' + sync.user.uid, '0')) : 0;
 $('sync-overwrite-at').textContent = at > 0 && Number.isFinite(at) ? '最終上書き：' + new Date(at).toLocaleString('ja-JP', {year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}) : '最終上書き：未確認';
 }
-async function syncNow(toast) {
-if (!sync.user) {
-if (toast) showToast('先にログインしてください');
-setPanel('sync'); renderSyncPanel();
-return;
+// v86: server-confirmed revision, atomic whole-snapshot replacement, 10 backup slots.
+const dirty = () => lsGet('wn-sync-dirty','0') === '1';
+const modeHasData = m => m.pins.length || Object.keys(m.countries).length || m.folders.length || m.layers.length > 1 || m.layers.some(l => l.strokes.length || l.fills.length || l.stamps.length || l.texts.length || l.notes.length);
+const hasLocalData = () => lsGet('wn-pristine','0') !== '1' && (dirty() || !!lsGetSafe(KEY) || modeHasData(geography()) || modeHasData(history()) || Object.values(state.rankings).some(e => e.items.length));
+const remoteBlocked = () => !!cur || !!lasso || !!state.textSel || ptrs.size > 0 || (g && g.type !== 'none') || (state.edit && ['pin','country','note'].includes(state.panel));
+function markDirty() { sync.ver++; localStorage.setItem('wn-sync-dirty','1'); localStorage.setItem('wn-pristine','0'); refreshSaveStatus(); }
+function queueSync() {
+if (!sync.on || !sync.initialized || !dirty() || sync.busy || sync.pulling || sync.conflict || localReadFailed) return;
+clearTimeout(sync.timer); sync.timer = setTimeout(() => syncNow(false),10000);
 }
-if (!sync.on || !sync.ref) {
-if (toast) showToast('同期の準備中です。少し待ってからもう一度');
-return;
+const validPayload = d => d && typeof d === 'object' && Array.isArray(d.layers) && Array.isArray(d.pins) && d.countries && typeof d.countries === 'object';
+function validateHead(h) { if (!h || !Number.isSafeInteger(h.rev) || !Number.isInteger(h.n) || h.n < 1 || h.n > 30) throw Error('クラウドの管理情報が異常です'); }
+async function encodeSnapshot(d) {
+const raw = JSON.stringify(d);
+if (typeof CompressionStream === 'function' && typeof DecompressionStream === 'function') {
+const buf = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
+let bin=''; for(let i=0;i<buf.length;i+=16384) bin+=String.fromCharCode(...buf.subarray(i,i+16384));
+return {format:'gzip-base64',raw:btoa(bin)};
 }
-if (sync.busy || sync.pulling) {
-if (toast) showToast('同期処理中です…');
-return;
+return {format:'json',raw:raw.replace(/[\u007f-\uffff]/g,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'))};
 }
-try {
-save();
-setSyncStatus('syncing');
-const snap = await sync.ref.doc('head').get();
-const remote = snap.exists ? snap.data() : null;
-const say = m => { if (toast) showToast(m); };
-if (!remote) {
-setSyncStatus('ready');
-say('クラウドに保存がありません。先に「上書き」を押してください');
-return;
+async function decodeSnapshot(h, docs) {
+validateHead(h);
+if(docs.length!==h.n || docs.some(d=>!d.exists || typeof d.data().s!=='string')) throw Error('クラウドのデータが揃っていません');
+let raw=docs.map(d=>d.data().s).join('');
+if(h.format==='gzip-base64') {
+const bytes=Uint8Array.from(atob(raw),c=>c.charCodeAt(0));
+raw=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+} else if(h.format && h.format!=='json') throw Error('未対応の保存形式');
+const d=JSON.parse(raw); if(!validPayload(d)) throw Error('クラウドのデータ形式が異常です'); return d;
 }
-if (remote.at && sync.user) lsSet('wn-overwrite-at:' + sync.user.uid, remote.at);
-const dirty = lsGet('wn-sync-dirty', '0') === '1';
-if (remote.rev === sync.rev && !dirty) {
-setSyncStatus('ok', hhmm());
-say('すでに最新です');
-return;
+async function readHead(ref) { const x=await ref.doc('head').get({source:'server'}); const h=x.exists?x.data():null; if(h)validateHead(h); return h; }
+async function readSnapshot(ref,h,prefix='c') {
+validateHead(h);
+const docs=await Promise.all(Array.from({length:h.n},(_,i)=>ref.doc(prefix+i).get({source:'server'})));
+return decodeSnapshot(h,docs);
 }
-if ((dirty || (!sync.rev && hasLocalData())) &&
-!confirm('この端末には、クラウドに保存していない内容があります。\nクラウドに保存された内容に置き換えると、その内容は消えます。置き換えますか？')) {
-setSyncStatus('ready');
-say('同期を中止しました');
-return;
+function activeSession(ref) { if(!sync.on || sync.ref!==ref) throw Error('アカウントが切り替わりました'); }
+function localArchive(d) {
+return new Promise((resolve,reject)=>{
+const req=indexedDB.open('world-notes-safety-v86',1);
+req.onupgradeneeded=()=>req.result.createObjectStore('snapshots');
+req.onerror=()=>reject(req.error); req.onsuccess=()=>{
+const db=req.result, tx=db.transaction('snapshots','readwrite'), store=tx.objectStore('snapshots');
+store.put({at:Date.now(),uid:sync.user?.uid||'',data:d,raw:localReadFailed?lsGetSafe(KEY):null},'before-replace');
+tx.oncomplete=()=>{db.close();resolve();}; tx.onabort=tx.onerror=()=>{db.close();reject(tx.error||Error('端末退避失敗'));};
+}; });
 }
-await pullFrom(remote);
-say(sync.status === 'ok' ? 'クラウドの内容にしました' : '取り込みに失敗しました');
-} catch (e) {
-const msg = (e && e.message) || String(e);
-console.error('[syncNow]', e);
-setSyncStatus('error', msg);
-if (toast) showToast('同期エラー：' + msg);
+function downloadLocalArchive() {
+const req=indexedDB.open('world-notes-safety-v86',1);
+req.onupgradeneeded=()=>req.result.createObjectStore('snapshots');
+req.onerror=()=>showToast('端末の退避データを取得できません');
+req.onsuccess=()=>{const db=req.result, r=db.transaction('snapshots','readonly').objectStore('snapshots').get('before-replace');r.onsuccess=()=>{db.close();const x=r.result;if(!x){showToast('端末の退避データはありません');return;}const url=URL.createObjectURL(new Blob([x.raw||JSON.stringify(x.data)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='world-notes-local-before-replace.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),4000);};r.onerror=()=>{db.close();showToast('端末の退避データを取得できません');};};
 }
+function describeLoss(oldData,newData) {
+const out=[];
+for(const [label,a,b] of [['地理',oldData,newData],['世界史',oldData.history||{},newData.history||{}]]) {
+const lost=Object.keys(a.countries||{}).filter(k=>!(k in (b.countries||{}))); if(lost.length)out.push(label+' 国メモ: '+lost.join(', '));
+for(const [key,name] of [['pins','ピン'],['layers','レイヤー'],['folders','フォルダ']]) {
+const ids=new Set((b[key]||[]).map(x=>x.id)); const gone=(a[key]||[]).filter(x=>!ids.has(x.id)); if(gone.length)out.push(label+' '+name+': '+gone.map(x=>x.name||x.title||x.id).join(', '));
+}}
+return out.length?'\n失われる項目：\n'+out.join('\n'):'';
 }
-function markDirty() { sync.ver++; lsSet('wn-sync-dirty', '1'); lsSet('wn-pristine', '0'); refreshSaveStatus(); }
-const modeHasData = m => m.pins.length || Object.keys(m.countries).length || m.folders.length || m.layers.length > 1 ||
-m.layers.some(l => l.strokes.length || l.fills.length || l.stamps.length || l.texts.length || l.notes.length);
-const hasLocalData = () => lsGet('wn-pristine', '0') !== '1' && (modeHasData(geography()) || modeHasData(history()) ||
-Object.values(state.rankings).some(e => e.items.length));
-async function push() {
-if (!sync.on || !sync.ref) return false;
-clearTimeout(sync.timer); sync.timer = null;
-sync.busy = true;
-setSyncStatus('syncing');
-const v = sync.ver;
-let ok = false;
-try {
-const payload = {
-...notesPayload(), rankings: state.rankings, stats: state.stats, quizReview: state.quizReview
-};
-const str = JSON.stringify(payload)
-.replace(/[\u007f-\uffff]/g, c => '\\u' + ('0000' + c.charCodeAt(0).toString(16)).slice(-4));
-const n = Math.max(1, Math.ceil(str.length / SYNC_CH));
-const rev = Math.max(Date.now(), (sync.rev || 0) + 1);
-const ops = [];
-for (let i = 0; i < n; i++) ops.push({ type: 'set', id: 'c' + i, data: { s: str.slice(i * SYNC_CH, (i + 1) * SYNC_CH) } });
-for (let i = n; i < (sync.lastN || 0); i++) ops.push({ type: 'delete', id: 'c' + i });
-const at = Date.now(), account = sync.user.uid;
-ops.push({ type: 'set', id: 'head', data: { rev, n, by: DEVICE, at } });
-const MAX_BATCH = 400;
-for (let i = 0; i < ops.length; i += MAX_BATCH) {
-const b = sync.db.batch();
-const slice = ops.slice(i, i + MAX_BATCH);
-slice.forEach(op => {
-const ref = sync.ref.doc(op.id);
-if (op.type === 'delete') b.delete(ref);
-else b.set(ref, op.data);
+function severeLoss(a,b){for(const [x,y] of [[a,b],[a.history||{},b.history||{}]]){for(const [before,after] of [[Object.keys(x.countries||{}).length,Object.keys(y.countries||{}).length],[(x.pins||[]).length,(y.pins||[]).length],[(x.layers||[]).length,(y.layers||[]).length]])if(before>0&&(after===0||(before>=5&&after<before/2)))return true;}return false;}
+async function push(ref,expected,force=false) {
+activeSession(ref); if(!sync.initialized || !save()) throw Error('端末保存または初期同期が未完了です');
+const v=sync.ver, payload=JSON.parse(JSON.stringify(fullPayload())), encoded=await encodeSnapshot(payload);
+const n=Math.max(1,Math.ceil(encoded.raw.length/SYNC_CH)); if(n>30)throw Error('データが大きすぎます。バックアップを出力してください');
+activeSession(ref);
+const result=await sync.db.runTransaction(async tx=>{
+activeSession(ref);
+const hs=await tx.get(ref.doc('head')), old=hs.exists?hs.data():null;
+if(old)validateHead(old);
+if((old?.rev||0)!==expected) throw Error('別端末の更新があります。上書きを停止しました');
+const rev=Math.max(Date.now(),expected+1), at=Date.now();
+let slot=0, oldChunks=[], prevSlot=null;
+if(old){
+slot=((Number.isInteger(old.slot)?old.slot:-1)+1)%10;
+oldChunks=await Promise.all(Array.from({length:old.n},(_,i)=>tx.get(ref.doc('c'+i))));
+prevSlot=await tx.get(ref.doc('backup'+slot));
+const previous=await decodeSnapshot(old,oldChunks);
+if(!force && severeLoss(previous,payload)) { const e=Error('データが大幅に減少しています。自動上書きを停止しました。');e.code='wn-loss-guard';throw e; }
+}
+activeSession(ref);
+if(old){
+const prev=prevSlot.exists?prevSlot.data():null;
+for(let i=0;i<old.n;i++)tx.set(ref.doc('b'+slot+'c'+i),oldChunks[i].data());
+for(let i=old.n;i<Math.min(prev?.n||0,30);i++)tx.delete(ref.doc('b'+slot+'c'+i));
+tx.set(ref.doc('backup'+slot),old);
+}
+for(let i=0;i<n;i++)tx.set(ref.doc('c'+i),{s:encoded.raw.slice(i*SYNC_CH,(i+1)*SYNC_CH)});
+for(let i=n;i<(old?.n||0);i++)tx.delete(ref.doc('c'+i));
+const head={rev,n,at,by:DEVICE,format:encoded.format,slot:old?slot:-1}; tx.set(ref.doc('head'),head);return head;
 });
-await b.commit();
+activeSession(ref); sync.rev=result.rev; sync.lastN=n;
+localStorage.setItem('wn-sync-rev',String(result.rev));
+if(sync.ver===v && signature()===saved) localStorage.setItem('wn-sync-dirty','0');
+lsSet('wn-overwrite-at:'+sync.user.uid,result.at); sync.conflict=false; setSyncStatus('ok',hhmm());
 }
-sync.rev = rev; sync.lastN = n; lsSet('wn-sync-rev', rev);
-if (sync.ver === v) lsSet('wn-sync-dirty', '0');
-lsSet('wn-overwrite-at:' + account, at);
-ok = true;
-setSyncStatus('ok', hhmm());
-} catch (e) {
-const msg = (e && (e.code ? e.code + ': ' + e.message : e.message)) || String(e);
-console.error('[sync push]', e);
-setSyncStatus(navigator.onLine === false ? 'offline' : 'error', msg);
-} finally { sync.busy = false; refreshSaveStatus(); }
-return ok;
+async function pullFrom(ref,h,manual=false) {
+const v=sync.ver, before=signature(), d=await readSnapshot(ref,h);
+const check=await readHead(ref); activeSession(ref);
+if(check?.rev!==h.rev)throw Error('取得中にクラウドが更新されました。再同期してください');
+if(remoteBlocked() || sync.ver!==v || signature()!==before) throw Error('編集中のため取り込みを保留しました');
+if(manual && !confirm('クラウドの内容で端末を置き換えますか？'+describeLoss(fullPayload(),d)))return false;
+await localArchive(fullPayload()); activeSession(ref);
+if(remoteBlocked() || sync.ver!==v || signature()!==before)throw Error('編集中のため取り込みを保留しました');
+// Persist before applying; a failed write must never destroy the displayed data.
+localStorage.setItem(KEY,JSON.stringify(d));
+localReadFailed=false;
+state.selectedPinId=null;state.selectedCountryKey=null;state.selectedNoteId=null;
+if(['pin','country','note'].includes(state.panel))setPanel(null);
+applyAllData(d); state.rankings=cleanRankings(d.rankings); state.stats=cleanStats(d.stats); ensureStatsV3(); state.quizReview=Array.isArray(d.quizReview)?d.quizReview:[];
+saved=signature(); sync.rev=h.rev; sync.lastN=h.n;
+localStorage.setItem('wn-sync-rev',String(h.rev));localStorage.setItem('wn-sync-dirty','0');localStorage.setItem('wn-pristine','0');
+lsSet('wn-overwrite-at:'+sync.user.uid,h.at||0);
+sync.conflict=false;sync.initialized=true;
+if(typeof invalidateStrokeCache==='function')invalidateStrokeCache();
+if(dataReady){refreshModeMap();updateUI();if(state.panel==='layer')renderLayers();if(state.panel==='stats'){st.view='list';st.itemId=null;renderStats();}}
+setSyncStatus('ok',hhmm());return true;
 }
-const remoteBlocked = () => !!cur || !!lasso || !!state.textSel || ptrs.size > 0 || (g && g.type !== 'none') ||
-(state.edit && ['pin', 'country', 'note'].includes(state.panel));
-async function pullFrom(h) {
-if (sync.pulling) return;
-if (!h || !h.n) throw new Error('クラウドにデータがありません');
-sync.pulling = true;
-setSyncStatus('syncing');
+async function syncNow(toast=false, manual=false, force=false) {
+if(!sync.on || !sync.ref){if(toast)showToast('ログインしてください');return;}
+if(sync.busy||sync.pulling){if(toast)showToast('同期処理中');return;}
+clearTimeout(sync.timer);sync.timer=null;
+const ref=sync.ref;sync.busy=true;setSyncStatus('syncing');
 try {
-const docs = await Promise.all(Array.from({ length: h.n }, (_, i) => sync.ref.doc('c' + i).get()));
-if (docs.some(d => !d.exists)) throw new Error('データが揃っていません（再同期してください）');
-let raw = docs.map(x => x.data().s).join('');
-let d;
-try { d = JSON.parse(raw); }
-catch (e) { throw new Error('データの解析に失敗しました'); }
-while (remoteBlocked()) await new Promise(r => setTimeout(r, 800));
-if (!sync.on) return;
-finalizeText();
-state.selectedPinId = null; state.selectedCountryKey = null; state.selectedNoteId = null;
-if (['pin', 'country', 'note'].includes(state.panel)) setPanel(null);
-state.undo.length = 0; state.redo.length = 0;
-try { if (typeof mcache !== 'undefined' && mcache.clear) mcache.clear(); } catch (e) {}
-if (typeof invalidateStrokeCache === 'function') invalidateStrokeCache();
-applyAllData(d);
-if (d.stats !== undefined) { state.stats = cleanStats(d.stats); ensureStatsV3(); }
-if (Array.isArray(d.quizReview)) state.quizReview = d.quizReview.filter(x => typeof x === 'string');
-saved = signature();
-lsSet(RANK_KEY, JSON.stringify(state.rankings));
-lsSet(STATS_KEY, JSON.stringify(state.stats));
-lsSet(QUIZ_REVIEW_KEY, JSON.stringify(state.quizReview));
-lsSet('wn-pristine', '0');
-lsSet(KEY, JSON.stringify(notesPayload()));
-sync.rev = h.rev; sync.lastN = h.n; lsSet('wn-sync-rev', h.rev); lsSet('wn-sync-dirty', '0');
-if (dataReady) {
-refreshModeMap(); updateUI();
-if (state.panel === 'layer') renderLayers();
-if (state.panel === 'stats') { st.view = 'list'; st.itemId = null; renderStats(); }
+if(navigator.onLine===false)throw Error('オフライン');
+if(!manual&&!force&&(!!cur||!!lasso||!!state.textSel||ptrs.size>0||(g&&g.type!=='none'))){setSyncStatus('ready');return;}
+if(!localReadFailed && !save())throw Error('端末保存に失敗しました');
+const h=await readHead(ref);activeSession(ref);
+const first=!sync.initialized; sync.initialized=true;
+if(force){
+if(localReadFailed)throw Error('端末データ読み込み失敗');
+const v=sync.ver, before=signature(); const old=h?await readSnapshot(ref,h):null;activeSession(ref);
+if(!confirm('端末の内容でクラウドを上書きします。直前のクラウドデータは履歴に退避します。'+(old?describeLoss(old,fullPayload()):'')))return;
+if(v!==sync.ver||before!==signature())throw Error('確認中に内容が変更されました');
+await push(ref,h?.rev||0,true);
+} else if(manual){if(!h)throw Error('クラウドに保存がありません'); await pullFrom(ref,h,true);}
+else if(!h){
+if(sync.rev>0)throw Error('クラウドの保存が見つかりません。自動上書きを停止しました');
+if(first && hasLocalData()){sync.conflict=true;setSyncStatus('conflict','クラウドに保存がありません。端末の内容を保存する場合は手動でクラウドへ上書きしてください');}
+else if(dirty()&&hasLocalData()&&!localReadFailed)await push(ref,0);else setSyncStatus('ready');
+} else if(sync.rev===0 || localReadFailed || lsGet('wn-pristine','0')==='1'){
+if(hasLocalData()&&!localReadFailed){sync.conflict=true;setSyncStatus('conflict','初回ログイン：端末にもデータがあります。手動で方向を選択してください');}
+else await pullFrom(ref,h);
+} else if(h.rev!==sync.rev){
+if(dirty()){sync.conflict=true;setSyncStatus('conflict','別端末に新しいデータがあります。両方を保持しています');}
+else await pullFrom(ref,h);
+} else if(dirty()) {if(!sync.conflict)await push(ref,h.rev);else setSyncStatus('conflict','手動で同期方向を選択してください');}
+else {sync.conflict=false;setSyncStatus('ok',hhmm());}
+if(toast)showToast(sync.status==='ok'?'同期完了':sync.extra||'同期状態を確認してください');
+} catch(e){console.error('[sync]',e);if(sync.ref===ref){if(e.code==='wn-loss-guard')sync.conflict=true;setSyncStatus(sync.conflict?'conflict':navigator.onLine===false?'offline':'error',e.message);if(toast)showToast(e.message);}}
+finally{if(sync.ref===ref){sync.busy=false;sync.pulling=false;if(sync.status==='syncing')setSyncStatus('ready');refreshSaveStatus();if(sync.status==='ok'||sync.status==='ready')queueSync();}}
 }
-setSyncStatus('ok', hhmm());
-} catch (e) {
-console.error('[sync pull]', e);
-setSyncStatus('error', (e && e.message) || String(e));
-throw e;
-} finally { sync.pulling = false; refreshSaveStatus(); }
-}
+function manualPush(){return syncNow(true,false,true);}
+async function showSyncHistory(){
+if(!sync.on||sync.busy)return;const ref=sync.ref;
+try{const rows=(await Promise.all(Array.from({length:10},(_,i)=>ref.doc('backup'+i).get({source:'server'}).then(x=>x.exists?{...x.data(),slot:i}:null)))).filter(Boolean).sort((a,b)=>b.rev-a.rev);activeSession(ref);
+if(!rows.length){showToast('保存履歴はまだありません');return;}
+const pick=prompt('復元用バックアップをダウンロードする番号を入力：\n'+rows.map((x,i)=>(i+1)+'. '+new Date(x.at||x.rev).toLocaleString('ja-JP')).join('\n'));if(!pick)return;
+const h=rows[Number(pick)-1];if(!h)return;
+const d=await readSnapshot(ref,h,'b'+h.slot+'c');const verify=await ref.doc('backup'+h.slot).get({source:'server'});activeSession(ref);if(!verify.exists||verify.data().rev!==h.rev)throw Error('履歴が更新されました');
+const url=URL.createObjectURL(new Blob([JSON.stringify(d)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='world-notes-history-'+h.rev+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),4000);
+}catch(e){showToast('履歴取得失敗：'+e.message);}}
 async function startSync(user) {
-sync.user = user;
-sync.ref = sync.db.collection('users').doc(user.uid).collection('data');
-sync.rev = +lsGet('wn-sync-rev', '0') || 0;
-if (lsGet('wn-sync-user', '') !== user.uid) {
-sync.rev = 0;
-lsSet('wn-sync-rev', 0);
-lsSet('wn-sync-dirty', '0');
-lsSet('wn-sync-user', user.uid);
+stopSync();sync.user=user;sync.ref=sync.db.collection('users').doc(user.uid).collection('data');
+sync.rev=lsGet('wn-sync-user','')===user.uid?(+lsGet('wn-sync-rev','0')||0):0;
+if(lsGet('wn-sync-user','')!==user.uid){localStorage.setItem('wn-sync-rev','0');localStorage.setItem('wn-sync-user',user.uid);}
+sync.on=true;sync.initialized=false;sync.conflict=false;setSyncStatus('ready');await syncNow(false);
 }
-sync.on = true;
-setSyncStatus('ready');
-try {
-const snap = await sync.ref.doc('head').get();
-if (sync.user?.uid === user.uid && snap.exists && snap.data().at) {
-const k = 'wn-overwrite-at:' + user.uid;
-lsSet(k, Math.max(Number(lsGet(k, '0')) || 0, snap.data().at));
-renderSyncPanel();
-}
-} catch (_) { }
-}
-function stopSync() {
-sync.on = false; sync.user = null; sync.ref = null;
-clearTimeout(sync.timer); sync.timer = null;
-setSyncStatus('signedout');
-}
+function stopSync(){sync.on=false;sync.user=null;sync.ref=null;sync.initialized=false;sync.conflict=false;sync.busy=false;sync.pulling=false;clearTimeout(sync.timer);sync.timer=null;setSyncStatus('signedout');}
 const loadScript = src => new Promise((res, rej) => {
 const el = document.createElement('script');
 el.src = src; el.onload = res; el.onerror = () => rej(new Error('Firebaseを読み込めません'));
@@ -6611,7 +6613,7 @@ firebase.initializeApp(cfg);
 sync.auth = firebase.auth();
 sync.db = firebase.firestore();
 sync.auth.onAuthStateChanged(u => { if (u) startSync(u); else stopSync(); });
-window.addEventListener('online', () => { });
+window.addEventListener('online', () => syncNow(false));
 window.addEventListener('offline', () => { if (sync.on) setSyncStatus('offline'); });
 } catch (e) { setSyncStatus('error', e.message); }
 }
@@ -6647,8 +6649,8 @@ function applyUpdate() {
 if (!updateReady) return;
 let tried = null;
 try { tried = sessionStorage.getItem('wn-upd'); } catch { }
-if (!busy() && tried !== updateReady) {
-save();
+if (!busy() && !sync.busy && !sync.pulling && tried !== updateReady) {
+if (!save()) return;
 try { sessionStorage.setItem('wn-upd', updateReady); } catch { }
 location.reload();
 return;
@@ -6693,7 +6695,7 @@ return data;
 }
 async function boot() {
 load();
-const flushSave = () => { try { finalizeText(); } catch (_) { } save(); };
+const flushSave = () => { try { finalizeText(); } catch (_) { } if(save() && dirty()) syncNow(false); };
 window.addEventListener('pagehide', flushSave);
 window.addEventListener('beforeunload', flushSave);
 document.addEventListener('visibilitychange', () => { if (document.hidden) flushSave(); });
@@ -6728,7 +6730,7 @@ updateClimateLegend();
 initSync();
 setTimeout(checkUpdate, 4000);
 setInterval(checkUpdate, 5 * 60 * 1000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkUpdate(); syncNow(false); } });
 window.addEventListener('focus', checkUpdate);
 }
 const LOCO_ON = 'wn-loco', LOCO_POS = 'wn-loco-pos';
@@ -7353,10 +7355,10 @@ const steps=Array.from({length:15},(_,i)=>Math.round(i*100/14));
 function setLocalStatus(s){localStatus=s;refreshSaveStatus();}
 function refreshSaveStatus(){
 const dot=$('cloud-save-dot'), btn=$('work-overwrite'); if(!dot||!btn)return;
-const clean=!!sync.user && sync.rev>0 && lsGet('wn-sync-user','')===sync.user.uid && lsGet('wn-sync-dirty','0')!=='1' && localStatus!=='未保存の変更あり' && localStatus!=='端末への保存に失敗' && !sync.busy && !sync.pulling && !['syncing','error','offline'].includes(sync.status);
-const label=clean?'クラウド保存済み':'クラウド未保存';
+const clean=!!sync.user && sync.rev>0 && lsGet('wn-sync-user','')===sync.user.uid && lsGet('wn-sync-dirty','0')!=='1' && localStatus!=='未保存の変更あり' && localStatus!=='端末への保存に失敗' && !sync.busy && !sync.pulling && !['syncing','error','offline','conflict'].includes(sync.status) && sync.initialized;
+const label=clean?'同期完了':sync.busy?'同期中':sync.status==='conflict'?'同期競合':localStatus==='端末への保存に失敗'?'端末保存失敗':'クラウド未保存';
 dot.setAttribute('fill',clean?'#53b67a':'#e99b42');
-btn.setAttribute('aria-label','上書き：'+label);btn.title=label;
+btn.setAttribute('aria-label','上書き：'+label);btn.title=label;const caption=btn.querySelector('span');if(caption)caption.textContent=label;
 }
 function renderSizeTicks(){const el=$('size-ticks');if(!el)return;const k=sizeKey();el.classList.toggle('hidden',k==='text');$('size-slider').classList.toggle('hidden',k!=='text');$('size-px').classList.toggle('hidden',k!=='text');if(k==='text')return;const i=steps.reduce((best,v,j)=>Math.abs(v-state.sizeT[k])<Math.abs(steps[best]-state.sizeT[k])?j:best,0);el.replaceChildren(...steps.map((v,j)=>h('button',{type:'button',class:j===i?'chosen':'','aria-label':String(j+1),'aria-pressed':String(j===i),onclick:()=>{$('size-slider').value=v;$('size-slider').dispatchEvent(new Event('input'));}},h('i',{}),h('span',{},j===i?String(j+1):''))));}
 function bindSizeTickDrag(){
