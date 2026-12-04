@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const W = 1000;
-const BUILD = '2026-12-04-v78';
+const BUILD = '2026-12-04-v79';
 const KEY = 'world-notes-v4';
 const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
 const TAP_DIST = 8;
@@ -5232,7 +5232,7 @@ const el = $('active-layer-name'), layer = activeLayer();
 const folder = layer?.folderId ? folderById(layer.folderId) : null;
 const label = layer ? (folder ? `${folder.name} / ${layer.name}` : layer.name) : '';
 el.textContent = label;
-$('work-layer-badge').classList.toggle('hidden', !layer);
+$('work-layer-badge').classList.toggle('hidden', !state.edit || !layer);
 el.title = label;
 }
 function layerFillCount(layer) {
@@ -5282,8 +5282,8 @@ line.className = 'layer-insert-line hidden';
 list.appendChild(line);
 const renderLayerRow = (layer, depth) => {
 const div = document.createElement('div');
-const active = layer.id === state.activeLayerId;
-const folderOn = layer.folderId && activeLayer()?.folderId === layer.folderId;
+const active = state.edit && layer.id === state.activeLayerId;
+const folderOn = state.edit && layer.folderId && activeLayer()?.folderId === layer.folderId;
 div.className = 'layer-item'
 + (active ? ' active' : '')
 + (folderOn ? ' in-selected-folder' : '')
@@ -5302,11 +5302,12 @@ const nFill = layerFillCount(layer);
 div.innerHTML = `
         <button class="eye ${layer.visible ? '' : 'off'}" data-act="eye" title="${layer.visible ? '非表示' : '表示'}" aria-label="表示切替">${layer.visible ? ICON.eye : ICON.eyeOff}</button>
         <div class="lbody">
-          <input type="text" class="lname" value="${esc(layer.name)}" maxlength="40" ${state.edit ? '' : 'readonly'} />
+          <div class="lname-static layer-title">${esc(layer.name)}</div>
           ${active ? '<span class="layer-status">作業中</span>' : ''}${depth && folderById(layer.folderId)?.visible === false ? '<span class="layer-parent-off">フォルダ非表示</span>' : ''}
           <div class="lmeta">塗り <b>${nFill}</b> ${isHistory() ? '' : `・ スタンプ <b>${layer.stamps.length}</b> `}・ 文字 <b>${layer.texts.length}</b> ・ メモ <b>${layer.notes.length}</b></div>
         </div>
         <div class="lactions edit-only">
+          <button type="button" data-act="rename" title="名前変更" aria-label="名前変更">✎</button>
           <button type="button" class="drag-handle" data-act="drag" title="長押し不要：ドラッグで並び替え">⠿</button>
           <button data-act="del" title="削除">${ICON.del}</button>
         </div>`;
@@ -5315,7 +5316,7 @@ list.appendChild(div);
 const renderFolderRow = (folder) => {
 const kids = layersInFolder(folder.id);
 const div = document.createElement('div');
-const sel = folder.open && activeLayer()?.folderId === folder.id;
+const sel = state.edit && folder.open && activeLayer()?.folderId === folder.id;
 div.className = 'layer-item folder'
 + (sel ? ' active' : '')
 + (folder.open ? ' open' : '')
@@ -5330,11 +5331,12 @@ div.innerHTML = `
         <button class="eye ${folder.visible === false ? 'off' : ''}" data-act="folder-eye" title="${folder.visible === false ? '表示' : '非表示'}" aria-label="表示切替">${folder.visible === false ? ICON.eyeOff : ICON.eye}</button>
         <button class="fold-toggle" data-act="fold" title="${folder.open ? '閉じる' : '開く'}" aria-label="開閉" aria-expanded="${!!folder.open}">${folder.open ? '▼' : '▶'}</button>
         <div class="lbody">
-          <input type="text" class="lname" value="${esc(folder.name)}" maxlength="40" ${state.edit ? '' : 'readonly'} data-folder="1" />
-          <div class="lmeta">レイヤー <b>${kids.length}</b> 件${folder.open ? ' ・ 展開中' : ''}${kids.some(l => l.id === state.activeLayerId) ? ' ・ <b>作業中のレイヤーあり</b>' : ''}</div>
+          <div class="lname-static layer-title">${esc(folder.name)}</div>
+          <div class="lmeta">レイヤー <b>${kids.length}</b> 件${folder.open ? ' ・ 展開中' : ''}${state.edit && kids.some(l => l.id === state.activeLayerId) ? ' ・ <b>作業中のレイヤーあり</b>' : ''}</div>
           ${!folder.open && kids.length ? `<div class="folder-preview">${kids.map(l => esc(l.name)).join('、')}</div>` : ''}
         </div>
         <div class="lactions edit-only">
+          <button type="button" data-act="rename" title="名前変更" aria-label="名前変更">✎</button>
           <button type="button" class="fcolor-btn" data-act="color" title="枠の色" aria-label="枠の色" aria-expanded="${picking}"><i></i></button>
           <button type="button" class="drag-handle" data-act="drag" title="ドラッグで並び替え">⠿</button>
           <button data-act="del" title="フォルダ解除">${ICON.del}</button>
@@ -5430,6 +5432,12 @@ const btn = e.target.closest('button');
 const act = btn && btn.dataset.act;
 if (state.edit && e.target.classList && e.target.classList.contains('lname')) return;
 if (e.target.closest('.fcolor-row') && !btn) return;
+if (act === 'rename' && state.edit) {
+const obj = kind === 'folder' ? folderById(id) : state.layers.find(l=>l.id===id);
+if (!obj) return; const value = prompt('名前を変更', obj.name);
+if (value !== null && value.trim()) { obj.name = value.trim().slice(0,40); save(); renderLayers(); }
+return;
+}
 if (kind === 'folder') {
 const folder = folderById(id);
 if (!folder) return;
@@ -5491,7 +5499,7 @@ state.undo.length = 0; state.redo.length = 0; updateUndoButtons();
 save(); renderLayers(); renderFills(); redraw(); renderNotes();
 return;
 }
-if (!act) {
+if (!act && state.edit) {
 if (!layerSelectable(layer)) return;
 state.selectedFolderId = layer.folderId || null;
 if (state.activeLayerId !== layer.id) {
@@ -6142,6 +6150,7 @@ renderHighlight();
 }
 function bind() {
 initWorkExtras();
+bindSizeTickDrag();
 $('map-mode-switch').addEventListener('click', e => { const b = e.target.closest('button[data-mode]'); if (b) switchMode(b.dataset.mode); });
 $('btn-edit').onclick = () => {
 const pin = !state.edit && state.panel === 'pin' ? curPin() : null;
@@ -7154,8 +7163,12 @@ function draw() {
 g.clearRect(0, 0, W, H);
 const now = performance.now(), e = exprNow(); drawnExpr = e;
 if (mem > .012) {
-const yy = by, ex0 = dockX(edgeX), inset = Math.min(42, (br-bl)/3), length = Math.max(0, Math.min(24 + 23 * mem, ex0 - bl - inset, br - ex0 - inset)), amp = 15 * Math.min(1, mem);
-const pull = down ? clampN((by - y) * .28, 0, 24) * Math.min(1, mem) : 0;
+const yy = by, ex0 = dockX(edgeX), inset = Math.min(42, (br-bl)/3);
+const pulling = !perch || (down && by - ty > SNAP);
+const amount = Math.min(1, mem);
+const length = Math.max(0, Math.min(pulling ? 24 + 23 * amount : 43 + 42 * amount, ex0 - bl - inset, br - ex0 - inset));
+const amp = (pulling ? 15 : 21) * amount;
+const pull = pulling && down ? clampN((by - y) * .28, 0, 24) * amount : 0;
 g.save(); g.beginPath(); g.rect(bl + inset, 0, Math.max(0, br - bl - 2*inset), Math.max(0, yy)); g.clip();
 g.beginPath();
 g.moveTo(ex0 - length, yy);
@@ -7339,6 +7352,14 @@ const steps=Array.from({length:15},(_,i)=>Math.round(i*100/14));
 function setLocalStatus(s){localStatus=s;refreshSaveStatus();}
 function refreshSaveStatus(){const el=$('save-status');if(!el)return;let remote=sync.user?(sync.busy||sync.pulling||sync.status==='syncing'?' / クラウド同期中…':sync.status==='error'?' / 同期失敗':lsGet('wn-sync-dirty','0')==='1'?' / クラウド未保存':' / クラウド保存済み') : '';el.textContent=localStatus+remote;}
 function renderSizeTicks(){const el=$('size-ticks');if(!el)return;const k=sizeKey();el.classList.toggle('hidden',k==='text');$('size-slider').classList.toggle('hidden',k!=='text');$('size-px').classList.toggle('hidden',k!=='text');if(k==='text')return;const i=steps.reduce((best,v,j)=>Math.abs(v-state.sizeT[k])<Math.abs(steps[best]-state.sizeT[k])?j:best,0);el.replaceChildren(...steps.map((v,j)=>h('button',{type:'button',class:j===i?'chosen':'','aria-label':String(j+1),'aria-pressed':String(j===i),onclick:()=>{$('size-slider').value=v;$('size-slider').dispatchEvent(new Event('input'));}},h('i',{}),h('span',{},j===i?String(j+1):''))));}
+function bindSizeTickDrag(){
+ const el=$('size-ticks'); let pointer=null;
+ const apply=e=>{const r=el.getBoundingClientRect(); if(!r.width)return; const j=clamp(Math.floor((e.clientX-r.left)/r.width*steps.length),0,steps.length-1);const slider=$('size-slider');if(+slider.value!==steps[j]){slider.value=steps[j];slider.dispatchEvent(new Event('input'));}};
+ el.addEventListener('pointerdown',e=>{if(pointer!==null||e.button!==0)return;pointer=e.pointerId;el.setPointerCapture(pointer);apply(e);e.preventDefault();});
+ el.addEventListener('pointermove',e=>{if(e.pointerId===pointer)apply(e);});
+ el.addEventListener('pointerup',e=>{if(e.pointerId===pointer){apply(e);pointer=null;}});
+ for(const type of ['pointercancel','lostpointercapture'])el.addEventListener(type,e=>{if(e.pointerId===pointer)pointer=null;});
+}
 function readList(key){try{const x=JSON.parse(lsGet(key,'[]'));return Array.isArray(x)?x:[];}catch{return [];}}
 const recentColorHistory = {graph: [], map: []};
 function rememberColor(kind,v){if(!/^#[0-9a-f]{6}$/i.test(v))return;v=v.toLowerCase();recentColorHistory[kind]=[v,...recentColorHistory[kind].filter(x=>x!==v)].slice(0,15);}

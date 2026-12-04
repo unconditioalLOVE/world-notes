@@ -1150,23 +1150,13 @@ input[readonly], textarea[readonly] {
 #app.quiz-map-mode #svg-lines .fills, #app.quiz-map-mode #svg-lines .fills-above, #app.quiz-map-mode #svg-base .climate { display: none !important; }
 #app.quiz-map-mode .border.has-memo { stroke-width: 0.7; }
 
-/* 下部メニュー：統計・クイズが増えても、狭い画面で横にはみ出さないようにする */
-@media (max-width: 520px) {
-  #app:not(.edit) #toolbar { gap: 1px; }
-  #app:not(.edit) #toolbar .tab { width: auto; min-width: 37px; padding-left: 2px; padding-right: 2px; flex: 1 0 auto; }
-  #app:not(.edit) #toolbar .tab span { font-size: 9px; letter-spacing: 0; }
-  #app:not(.edit) #toolbar .tab-sep { margin: 0; }
-}
-@media (max-width: 350px) {
-  #app:not(.edit) #dock { padding-left: 4px; padding-right: 4px; }
-  #app:not(.edit) #toolbar { padding: 5px 3px; gap: 0; }
-  #app:not(.edit) #toolbar .tab { min-width: 30px; padding-left: 1px; padding-right: 1px; }
-  #app:not(.edit) #toolbar .tab span { font-size: 8px; }
-}
-@media (max-width: 360px) {
-  #app.edit #toolbar { gap: 0; padding-left: 4px; padding-right: 4px; }
-  #app.edit #toolbar .tab { width: auto; min-width: 40px; flex: 1 0 auto; padding-left: 3px; padding-right: 3px; }
-  #app.edit #toolbar .tab-sep { margin: 0; }
+/* 下部メニュー：通常時も編集時と同じボタン寸法。狭い画面では横スクロール。 */
+#toolbar .tab { flex: 0 0 auto; min-width: 58px; padding-inline: 4px; }
+#toolbar #work-backup { width: auto; min-width: 70px; }
+@media (max-width: 600px) {
+  #toolbar { gap: 2px; }
+  #toolbar .tab { min-width: 52px; }
+  #toolbar .tab-sep { margin: 0; }
 }
 
 /* 地図形式クイズ：統計の種類を画面上部に表示（フローティングバーが隠れている間は出さない） */
@@ -1472,7 +1462,22 @@ body:has(#app.pen-working) #loco-canvas, body:has(#app.pen-working) #loco-hit, b
 .pin.has-pin-memo .halo { stroke: #111; stroke-width: 1; }
 
 /* v76 */
-.work-only {display:none!important} #app.work-mode.edit .work-only{display:flex!important} #app.work-mode #view-stats,#app.work-mode #view-quiz,#app.work-mode #btn-reset-view,#app.work-mode.edit #btn-account{display:none!important} #app.work-mode #toolbar .tab-sep{display:none}
+.work-only {display:none!important} #app.work-mode.edit .work-only{display:flex!important} #app.work-mode:not(.edit) #view-stats,#app.work-mode #view-quiz,#app.work-mode #btn-reset-view,#app.work-mode.edit #btn-account{display:none!important} #app.work-mode #toolbar .tab-sep{display:none}
 #save-status{position:absolute;top:calc(env(safe-area-inset-top) + 48px);left:50%;transform:translateX(-50%);z-index:22;background:rgba(255,255,255,.86);border-radius:20px;padding:4px 9px;font-size:10px;white-space:nowrap;pointer-events:none;color:#333}
 .size-ticks{display:flex;flex:1;min-width:0;align-items:center;position:relative;height:40px}.size-ticks:before{content:'';position:absolute;left:3%;right:3%;top:13px;height:1px;background:#aaa;pointer-events:none}.size-ticks button{flex:1;min-width:0;padding:0;border:0;background:transparent;height:40px;position:relative;color:#222}.size-ticks i{position:absolute;top:5px;left:50%;transform:translateX(-50%);width:1px;height:17px;background:#aaa}.size-ticks .chosen i{top:1px;height:25px;width:3px;background:#222;border-radius:2px}.size-ticks span{position:absolute;top:28px;left:50%;transform:translateX(-50%);font-size:11px;font-weight:600}
 .pin-filter-row{display:flex;justify-content:space-between;padding:8px 12px;font-size:13px}.recent-popup{position:fixed;z-index:1000;width:min(260px,90vw);padding:12px;border-radius:14px;background:#fff;color:#222;box-shadow:0 4px 22px #0003}.recent-popup>button{float:right}.recent-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;clear:both;padding-top:8px}.recent-grid button{height:30px;border:1px solid #bbb;border-radius:5px}.recent-color-wrap{display:flex;flex-direction:column;align-items:center;gap:2px}.recent-color-open{font-size:10px;border:0;background:#eee;border-radius:4px;padding:2px 4px}.recent-map{font-size:11px}.template-row{display:flex;gap:8px;margin:8px 0}dialog{border:1px solid #ccc;border-radius:18px;padding:18px;width:min(90vw,420px);max-height:70dvh;overflow:auto;background:#fff;color:#222}dialog::backdrop{background:#0004}#search-kind{margin-top:8px;width:100%;padding:6px;border:1px solid #ddd;border-radius:8px;background:#fff} @media(max-width:699px){#loco-chat{max-height:40dvh}#loco-chat .lc-log{min-height:0}}
+
+/* v79: 作業特化モードのメインバーのみ反転 */
+#app.work-mode #toolbar { background: #1a1a1a; color: #fff; }
+#app.work-mode #toolbar .tab { color: #fff; }
+#app.work-mode #toolbar .tab:hover { background: #383838; }
+#app.work-mode #toolbar .tab.active, #app.work-mode.edit #toolbar #btn-edit { background: #fff; color: #1a1a1a; }
+
+/* v80: independent save status and layer selection, draggable discrete ruler */
+#save-status{top:calc(env(safe-area-inset-top) + 54px);max-width:calc(100% - 24px);overflow:hidden;text-overflow:ellipsis;box-sizing:border-box}
+#app.edit:has(#work-layer-badge:not(.hidden)) #save-status{top:calc(env(safe-area-inset-top) + 96px)}
+@media(min-width:1025px){#app.panel-open #save-status{left:calc((100% - var(--panel-w))/2)}}
+.layer-title{font-weight:600;overflow-wrap:anywhere;padding:3px 0}
+#app:not(.edit) #layer-list .layer-item:not(.sys){cursor:default}
+.pin-filter-row select{padding:5px 10px;text-align:center;text-align-last:center;min-width:88px}
+.size-ticks,.size-ticks button{touch-action:none;user-select:none;-webkit-user-select:none;cursor:pointer}
