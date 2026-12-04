@@ -5233,7 +5233,7 @@ const el = $('active-layer-name'), layer = activeLayer();
 const folder = layer?.folderId ? folderById(layer.folderId) : null;
 const label = layer ? (folder ? `${folder.name} / ${layer.name}` : layer.name) : '';
 el.textContent = label;
-$('work-layer-badge').classList.add('hidden');
+$('work-layer-badge').classList.toggle('hidden', !state.edit || !layer);
 el.title = label;
 }
 function layerFillCount(layer) {

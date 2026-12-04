@@ -1673,7 +1673,6 @@ body.wn-work-theme .lc-msg.act{color:#1d4d3b}body.wn-work-theme .lc-msg.err{colo
 body.wn-work-theme #btn-share-pin[aria-pressed="true"] { background: #fff; color: #23252f; border-color: #fff; }
 
 /* v84: stable layer row layout and work-mode contrast */
-#work-layer-badge { display:none !important; }
 #layer-list .layer-item[data-kind="layer"] .layer-title { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:20px; padding:3px 0; }
 #layer-list .layer-item[data-kind="layer"] .lmeta { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:15px; }
 #layer-list .layer-item[data-kind="layer"] { min-height:64px; box-sizing:border-box; }
@@ -1696,3 +1695,12 @@ body.wn-work-theme #layer-list .layer-title { color:#fff; }
 body.wn-work-theme #layer-list .lmeta { color:#c7c9d0; }
 body.wn-work-theme #layer-list .lmeta b { color:#fff; }
 body.wn-work-theme :is(.panel,.bar,dialog,#loco-chat) :is(input,textarea)::placeholder { color:#b8bbc6; opacity:1; }
+
+/* v85: restore active layer badge and explicit inverted notification contrast */
+body.wn-work-theme #undo-notice,
+body.wn-work-theme #edit-badge { background:#fff; color:#23252f; }
+body.wn-work-theme #edit-badge span { color:#23252f; }
+body.wn-work-theme #edit-badge i { background:#35866c; }
+body.wn-work-theme #work-layer-badge { background:#23252f; color:#fff; border-color:#50535e; }
+body.wn-work-theme #work-layer-badge #active-layer-name { color:#fff; }
+#work-layer-badge #active-layer-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
