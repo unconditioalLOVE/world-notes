@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const W = 1000;
-const BUILD = '2026-12-04-v90';
+const BUILD = '2026-12-05-v91';
 const KEY = 'world-notes-v4';
 const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
 const TAP_DIST = 8;
@@ -3202,8 +3202,8 @@ if (!cvFind(id)) return;
 cvs.editing = id; cvs.sel = id;
 $('cv-main').classList.add('hidden');
 $('cv-editor').classList.remove('hidden');
-buildEditor();
 $('country-body').scrollTop = 0;
+buildEditor();
 }
 function cvCloseEditor() {
 cvs.editing = null;
@@ -3212,7 +3212,11 @@ $('cv-editor').innerHTML = '';
 $('cv-main').classList.remove('hidden');
 renderCanvas();
 const el = [...$('cv-stage').children].find(c => c.dataset.id === cvs.sel);
-if (el) el.scrollIntoView({ block: 'nearest' });
+if (el) {
+const body = $('country-body'), r = el.getBoundingClientRect(), bounds = body.getBoundingClientRect();
+if (r.top < bounds.top + 80) body.scrollTop += r.top - bounds.top - 80;
+else if (r.bottom > bounds.bottom) body.scrollTop += Math.min(r.bottom - bounds.bottom, r.top - bounds.top - 80);
+}
 }
 function h(tag, attrs, ...kids) {
 const el = document.createElement(tag);
@@ -3244,6 +3248,7 @@ cvCommit();
 } });
 root.append(head, h('div', { class: 'memo-section' }, area), h('div', { class: 'cv-measure', 'aria-hidden': 'true' }, sample));
 area.focus({ preventScroll: true });
+cvQueueViewport();
 }
 function buildEditor() {
 const root = $('cv-editor'), b = cvFind(cvs.editing);
@@ -3351,7 +3356,46 @@ text(r.name, cvRestName(b.type), 40, v => { r.name = v; })))
 }
 refresh();
 }
+// iPad Safari keeps the layout viewport taller than the keyboard-visible area.
+// Resize only the country panel, not the map or the page, and keep the editor scrollable.
+let cvViewportFrame = 0;
+let cvViewportTimers = [];
+function cvUpdateViewport() {
+const panel = $('country-panel'), app = $('app'), vv = window.visualViewport;
+const field = document.activeElement;
+const focused = state.panel === 'country' && field?.matches('#cv-editor textarea, #cv-editor input[type="text"]');
+const ar = app.getBoundingClientRect();
+const reduced = vv && ar.height - vv.height > 70;
+const active = !!(focused && reduced);
+panel.classList.toggle('cv-keyboard', active);
+if (!active) { panel.style.removeProperty('--cv-vtop'); panel.style.removeProperty('--cv-vheight'); return; }
+const top = Math.max(0, vv.offsetTop - ar.top);
+const bottom = Math.min(ar.height, vv.offsetTop + vv.height - ar.top);
+panel.style.setProperty('--cv-vtop', `${top}px`);
+panel.style.setProperty('--cv-vheight', `${Math.max(0, bottom - top)}px`);
+const body = $('country-body'), bounds = body.getBoundingClientRect(), r = field.getBoundingClientRect();
+const header = $('cv-editor').querySelector('.cv-edhead');
+const safeTop = Math.max(bounds.top, header?.getBoundingClientRect().bottom || bounds.top) + 6;
+const safeBottom = bounds.bottom - 6;
+if (r.top < safeTop) body.scrollTop += r.top - safeTop;
+else if (r.bottom > safeBottom) body.scrollTop += Math.min(r.bottom - safeBottom, r.top - safeTop);
+}
+function cvQueueViewport() {
+if (cvViewportFrame) cancelAnimationFrame(cvViewportFrame);
+cvViewportFrame = requestAnimationFrame(() => { cvViewportFrame = 0; cvUpdateViewport(); });
+}
+function cvFocusViewport() {
+cvQueueViewport();
+cvViewportTimers.forEach(clearTimeout);
+cvViewportTimers = [100, 300, 600].map(ms => setTimeout(cvQueueViewport, ms));
+}
 function bindCanvas() {
+window.visualViewport?.addEventListener('resize', cvQueueViewport);
+window.visualViewport?.addEventListener('scroll', cvQueueViewport);
+window.addEventListener('resize', cvQueueViewport);
+$('country-panel').addEventListener('focusin', cvFocusViewport);
+$('country-panel').addEventListener('focusout', cvFocusViewport);
+
 const stage = $('cv-stage');
 stage.addEventListener('pointerdown', cvPointerDown);
 stage.addEventListener('pointermove', cvPointerMove);
@@ -6465,7 +6509,15 @@ markKinds();
 kc.appendChild(b);
 });
 $('btn-close-country').onclick = () => closeMemo();
-$('btn-save-country').onclick = () => { if (!state.edit) return; save(); showToast('保存しました'); closeMemo(); };
+$('btn-save-country').onclick = () => {
+if (!state.edit) return;
+if (cvs.editing) { document.activeElement?.blur(); cvCloseEditor(); }
+cvPrune();
+if (!cvFind(cvs.sel)) cvs.sel = null;
+renderCanvas();
+cvQueueViewport();
+if (save()) showToast('保存しました');
+};
 bindCanvas();
 bindRank();
 bindStats();

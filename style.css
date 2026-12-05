@@ -1740,3 +1740,20 @@ body.wn-work-theme #work-layer-badge #active-layer-name { color:#fff; }
 .mq-content .mq-text { margin:0; }
 .mq-chart { min-width:0; }
 .mq-chart .cv-svg { width:100%; height:auto; max-width:100%; }
+
+/* 国メモ：ソフトキーボードの上に編集領域を収める */
+#app #country-panel.cv-keyboard {
+  top: var(--cv-vtop, 0px); bottom: auto;
+  height: var(--cv-vheight); max-height: var(--cv-vheight); min-height: 0;
+  border-radius: 0;
+}
+#country-panel.cv-keyboard > .panel-header,
+#country-panel.cv-keyboard > #rk-tabs { display: none; }
+#country-panel.cv-keyboard #country-body { min-height: 0; overscroll-behavior: contain; }
+#country-panel.cv-keyboard #cv-editor input[type="text"],
+#country-panel.cv-keyboard #cv-editor textarea { font-size: 16px; }
+#country-panel.cv-keyboard #cv-editor #cv-memo-text {
+  display: block; height: max(64px, calc(var(--cv-vheight) - 142px));
+  min-height: 0; max-height: max(64px, calc(var(--cv-vheight) - 142px));
+  resize: none; overflow-y: auto;
+}
