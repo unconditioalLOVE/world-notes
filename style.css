@@ -100,6 +100,7 @@ input::selection, textarea::selection { background: rgba(0, 0, 0, 0.15); }
 .pin .dot { fill: #111; }
 .pin .cap { fill: #8fd8c0; stroke: #3d8f77; stroke-width: 1.2; }
 .pin .largest-ring { fill: none; stroke: #111; stroke-width: 2.1; }
+.pin .largest-core { fill: #fff; stroke: #111; stroke-width: 0.8; }
 .pin .primate-mark { fill: none; stroke: #111; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .pin .ring { fill: #fff; stroke: #111; stroke-width: 1.8; }
 .pin .ring-out { fill: none; stroke: #111; stroke-width: 1.6; }

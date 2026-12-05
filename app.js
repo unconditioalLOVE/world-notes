@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const W = 1000;
-const BUILD = '2026-12-05-v103';
+const BUILD = '2026-12-05-v104';
 const KEY = 'world-notes-v4';
 const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
 const TAP_DIST = 8;
@@ -29,10 +29,11 @@ const GEO_PIN_ATTRS = [
 { id: 'normal', name: '通常' },
 { id: 'capital', name: '首都' },
 { id: 'largest', name: '最大都市' },
-{ id: 'primate', name: 'プライメートシティ' }
+{ id: 'primate', name: '首位都市' }
 ];
 const HISTORY_PIN_KINDS = [
 { id: 'normal', name: '通常' },
+{ id: 'capital', name: '首都' },
 { id: 'ruin', name: '遺跡' }
 ];
 const SIZE = {
@@ -606,7 +607,7 @@ const outgoingText = () => isHistory() ? 'g' : 'h';
 const otherModeName = () => isHistory() ? '地理' : '世界史';
 const shareFlag = p => isReflected(p) ? incomingFlag() : outgoingFlag();
 const pinKind = p => isHistory() && p.historyRuin ? 'ruin' : p.kind;
-const pinHasCapital = p => !isHistory() && pinKind(p) === 'capital';
+const pinHasCapital = p => pinKind(p) === 'capital';
 const pinHasLargest = p => !isHistory() && !!p?.largestCity;
 const pinHasPrimate = p => !isHistory() && !!p?.primateCity;
 const pinIsSpecial = p => pinKind(p) === 'ruin' || pinHasCapital(p) || pinHasLargest(p) || pinHasPrimate(p);
@@ -616,7 +617,7 @@ if (pinKind(p) === 'ruin') return [{ kind: 'ruin', label: '遺跡' }];
 const out = [];
 if (pinHasCapital(p)) out.push({ kind: 'capital', label: '首都' });
 if (pinHasLargest(p)) out.push({ kind: 'largest', label: '最大都市' });
-if (pinHasPrimate(p)) out.push({ kind: 'primate', label: 'プライメートシティ' });
+if (pinHasPrimate(p)) out.push({ kind: 'primate', label: '首位都市' });
 return out;
 }
 function renderPinBadges(p) {
@@ -819,7 +820,7 @@ state.pins = (Array.isArray(d.pins) ? d.pins : [])
 .map(p => ({
 id: p.id || 'P' + uid(), lon: p.lon, lat: p.lat,
 title: p.title || '', memo: p.memo || '',
-kind: isHistory() ? (p.kind === 'ruin' ? 'ruin' : 'normal') : (p.kind === 'capital' ? 'capital' : 'normal'),
+kind: isHistory() ? (p.kind === 'ruin' ? 'ruin' : (p.kind === 'capital' ? 'capital' : 'normal')) : (p.kind === 'capital' ? 'capital' : 'normal'),
 largestCity: !isHistory() && !!p.largestCity,
 primateCity: !isHistory() && !!p.primateCity,
 ...((!isHistory() && p.historyRuin === true) ? { historyRuin: true } : {}),
@@ -1392,13 +1393,13 @@ const f = key && byKey.get(key);
 if (f) hl.attr('d', f._d).classed('hidden', false);
 else hl.classed('hidden', true);
 }
-const primateMarks = '<path class="primate-mark" d="M-10.5 -4 L-13 -1.5 L-10.5 1 M4 -10.5 L1.5 -13 L-1 -10.5 M10.5 -4 L13 -1.5 L10.5 1 M-4 10.5 L-1 13 L1.5 10.5"/>';
+const primateMarks = '<path class="primate-mark" d="M-3.2 -10.2 L0 -13.2 L3.2 -10.2 M10.2 -3.2 L13.2 0 L10.2 3.2 M-3.2 10.2 L0 13.2 L3.2 10.2 M-10.2 -3.2 L-13.2 0 L-10.2 3.2"/>';
 const pinShape = p => {
 const kind = pinKind(p);
 if (kind === 'ruin') return '<circle class="halo" r="6.8"/><path class="ruin" d="M0,-5 L5,0 L0,5 L-5,0 Z"/>';
 let out = '<circle class="halo" r="6.8"/>';
-if (pinHasLargest(p)) out += '<circle class="largest-ring" r="5.6"/>';
 out += pinHasCapital(p) ? '<circle class="cap" r="3.6"/>' : '<circle class="dot" r="3.6"/>';
+if (pinHasLargest(p)) out += '<circle class="largest-core" r="1.45"/>';
 if (pinHasPrimate(p)) out += primateMarks;
 return out;
 };
@@ -2823,8 +2824,8 @@ $('kind-chips').querySelectorAll('button').forEach(b => {
 const k = b.dataset.kind;
 let active = false, hidden = false;
 if (isHistory()) {
-active = !!p && ((k === 'ruin' && pinKind(p) === 'ruin') || (k === 'normal' && pinKind(p) !== 'ruin'));
-hidden = !['normal', 'ruin'].includes(k);
+active = !!p && ((k === 'ruin' && pinKind(p) === 'ruin') || (k === 'capital' && pinHasCapital(p)) || (k === 'normal' && pinKind(p) !== 'ruin' && !pinHasCapital(p)));
+hidden = !['normal', 'capital', 'ruin'].includes(k);
 } else {
 active = !!p && ((k === 'normal' && !pinHasCapital(p) && !pinHasLargest(p) && !pinHasPrimate(p)) || (k === 'capital' && pinHasCapital(p)) || (k === 'largest' && pinHasLargest(p)) || (k === 'primate' && pinHasPrimate(p)));
 hidden = k === 'ruin';
@@ -6954,7 +6955,9 @@ const p = curPin();
 if (!p || !state.edit || isReflected(p)) return;
 if (isHistory()) {
 const before = p.kind;
-const after = k.id === 'ruin' ? 'ruin' : 'normal';
+let after = 'normal';
+if (k.id === 'ruin') after = 'ruin';
+else if (k.id === 'capital') after = before === 'capital' ? 'normal' : 'capital';
 if (before !== after) perform({ label: "ピンの種類変更", undo() { p.kind = before; }, redo() { p.kind = after; } });
 } else {
 const prev = { kind: p.kind, largestCity: !!p.largestCity, primateCity: !!p.primateCity };
