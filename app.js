@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const W = 1000;
-const BUILD = '2026-12-05-v91';
+const BUILD = '2026-12-05-v92';
 const KEY = 'world-notes-v4';
 const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
 const TAP_DIST = 8;
@@ -455,7 +455,7 @@ k0: 1,
 undo: [],
 redo: [],
 showRivers: true,
-showClimate: false
+showClimate: false, showAgriculture: false
 };
 const $ = id => document.getElementById(id);
 const container = $('map-container');
@@ -584,7 +584,7 @@ if (f && f.visible === false) return false;
 }
 return true;
 }
-const MODE_FIELDS = ['pins', 'layers', 'folders', 'order', 'countries', 'guides', 'showRivers', 'showClimate'];
+const MODE_FIELDS = ['pins', 'layers', 'folders', 'order', 'countries', 'guides', 'showRivers', 'showClimate', 'showAgriculture'];
 const MODE_RUNTIME = ['activeLayerId', 'selectedFolderId', 'undo', 'redo', 'sub', 'eraser'];
 const modes = { geo: null, history: null };
 const snapshotMode = () => Object.fromEntries([...MODE_FIELDS, ...MODE_RUNTIME].map(k => [k, state[k]]));
@@ -645,7 +645,7 @@ function resetModeRuntime() {
 state.activeLayerId = null; state.selectedFolderId = null;
 state.undo = []; state.redo = []; state.sub = 'pen'; state.eraser = 'normal';
 state.guides = { equator: true, tropics: true, pins: true, graticule: false };
-state.showRivers = true; state.showClimate = false;
+state.showRivers = true; state.showClimate = false; state.showAgriculture = false;
 }
 function applyAllData(d) {
 const desired = state.mode;
@@ -675,6 +675,8 @@ if (!dataReady) return;
 applyGuides();
 svgLines.select('.rivers').classed('off', !state.showRivers);
 svgBase.select('.climate').classed('off', !state.showClimate);
+svgBase.select('.agriculture').classed('off', !state.showAgriculture);
+updateAgricultureLegend();
 updateClimateLegend();
 renderFills(); renderMemoMarks(); renderHighlight(); renderPins(); renderNotes(); redraw();
 }
@@ -682,7 +684,7 @@ let saved = null;
 const STATS_KEY = 'world-notes-stats-v1';
 const QUIZ_REVIEW_KEY = 'world-notes-quiz-review-v1';
 const modeSignature = m => [m.pins, m.layers, m.folders.map(({ open, ...f }) => f), m.order,
-m.countries, m.guides, m.showRivers, m.showClimate];
+m.countries, m.guides, m.showRivers, m.showClimate, m.showAgriculture];
 const signature = () => JSON.stringify([modeSignature(geography()), modeSignature(history()), state.rankings, state.stats, state.quizReview, state.quizMissCounts]);
 function fullPayload() { return {...notesPayload(), rankings: state.rankings, stats: state.stats, quizReview: state.quizReview || [], quizMissCounts: state.quizMissCounts || {}}; }
 function cleanQuizMissCounts(raw) {
@@ -827,6 +829,8 @@ state.guides = { equator: d.guides.equator !== false, tropics: d.guides.tropics 
 state.activeLayerId = state.layers.some(l => l.id === state.activeLayerId) ? state.activeLayerId : state.layers[0].id;
 if (typeof d.showRivers === 'boolean') state.showRivers = d.showRivers;
 if (typeof d.showClimate === 'boolean') state.showClimate = d.showClimate;
+state.showAgriculture = d.showAgriculture === true;
+if (state.showAgriculture) state.showClimate = false;
 state.folders = (Array.isArray(d.folders) ? d.folders : []).map(f => ({
 id: f.id || 'FD' + uid(), name: f.name || 'フォルダ', open: f.open !== false, visible: f.visible !== false,
 color: folderColor(f.color)
@@ -1000,8 +1004,15 @@ const CLIMATE_LEGEND = [
 { g: '亜寒帯', items: [['Df','#c5a3d9'],['Dw','#7b5ea7']] },
 { g: '寒帯', items: [['ET','#7dd3e8'],['EF','#3d8fd1']] }
 ];
-let climateFeats = [];
-function prepareData(countries, rivers, lakes, climate) {
+const AGRICULTURE_LEGEND = [
+{g:'自給的農業',items:[['遊牧','#ffffbd'],['焼畑農業','#ffbcdd'],['粗放的定住農業','#ffdebd'],['オアシス農業','#bcddff'],['集約的稲作農業','#bcffde'],['集約的畑作農業','#ddffbc']]},
+{g:'商業的農業',items:[['混合農業','#c332ff'],['酪農','#33d7ff'],['園芸農業','#71ff32'],['地中海式農業','#ffc332']]},
+{g:'企業的農業',items:[['企業的穀物・畑作農業','#87ccb7'],['企業的牧畜','#b1b9cd'],['プランテーション農業','#c0937e']]},
+{g:'その他',items:[['非農牧業地域','#4c4c4c']]}
+];
+const AGRICULTURE_COLORS = AGRICULTURE_LEGEND.flatMap(g => g.items.map(x=>x[1]));
+let climateFeats = [], agricultureFeats = [];
+function prepareData(countries, rivers, lakes, climate, agriculture) {
 feats = splitTaiwan(countries.features || []).map(f => {
 const p = f.properties || {};
 f._key = keyOf(p);
@@ -1026,6 +1037,10 @@ if (!d || !code) return null;
 return { code: String(code), _d: d, color: climateColor(code) };
 }).filter(Boolean);
 }
+agricultureFeats = (agriculture?.features || []).map(f => {
+const code = Number(f.properties?.code), d = pathGen(f);
+return d && AGRICULTURE_COLORS[code-1] ? { _d:d, color:AGRICULTURE_COLORS[code-1] } : null;
+}).filter(Boolean);
 }
 function buildMap() {
 svgBase.selectAll('*').remove();
@@ -1042,6 +1057,13 @@ bw.append('g').attr('class', 'climate' + (state.showClimate ? '' : ' off'))
 .attr('d', d => d._d)
 .attr('fill', d => d.color)
 .attr('stroke', 'none');
+// Use the same projected land paths as the basemap, so no agriculture color can spill over the coastline.
+const agClip = defs.append('clipPath').attr('id','agriculture-land-clip').attr('clipPathUnits','userSpaceOnUse');
+agClip.selectAll('path').data(feats).join('path').attr('d',f=>f._d);
+bw.append('g').attr('class','agriculture'+(state.showAgriculture?'':' off'))
+.attr('clip-path','url(#agriculture-land-clip)')
+.selectAll('path').data(agricultureFeats).join('path').attr('class','agriculture-zone')
+.attr('d',f=>f._d).attr('fill',f=>f.color).attr('stroke','none');
 bw.append('g').attr('class', 'lakes')
 .selectAll('path').data(lakeFeats).join('path')
 .attr('class', 'lake').attr('d', d => d._d);
@@ -1115,6 +1137,17 @@ const open = !el.classList.contains('open');
 set(open);
 try { localStorage.setItem(CL_OPEN, open ? '1' : '0'); } catch (_) { }
 });
+}
+}
+function updateAgricultureLegend() {
+const el = $('agriculture-legend'); if (!el) return;
+el.classList.toggle('hidden', !state.showAgriculture);
+if (!el.dataset.bound) {
+el.dataset.bound = '1';
+$('ag-body').innerHTML = AGRICULTURE_LEGEND.map(g => `<section><b>${g.g}</b>${g.items.map(([name,color])=>`<div><i style="background:${color}"></i>${name}</div>`).join('')}</section>`).join('') + '<p class="ag-source">添付図に基づく概略区分。資料外・判定不能地域は無着色。</p>';
+const set = open => {el.classList.toggle('open',open);$('ag-toggle').setAttribute('aria-expanded',String(open));};
+set(lsGetSafe('wn-agriculture-legend-open')==='1');
+$('ag-toggle').addEventListener('click',()=>{const open=!el.classList.contains('open');set(open);lsSet('wn-agriculture-legend-open',open?'1':'0');});
 }
 }
 function applyGuides() {
@@ -4943,6 +4976,7 @@ st.quizMapOn = true;
 document.getElementById('app')?.classList.add('quiz-map-mode');
 try {
 svgBase.select('.climate').classed('off', true);
+svgBase.select('.agriculture').classed('off', true);
 svgLines.select('.rivers').classed('off', true);
 svgLines.select('.fills').style('display', 'none');
 svgLines.select('.fills-above').style('display', 'none');
@@ -5029,6 +5063,8 @@ if (guides) guides.style.display = '';
 svgLines.select('.fills').style('display', null);
 svgLines.select('.fills-above').style('display', null);
 svgBase.select('.climate').classed('off', !state.showClimate);
+svgBase.select('.agriculture').classed('off', !state.showAgriculture);
+updateAgricultureLegend();
 svgLines.select('.rivers').classed('off', !state.showRivers);
 svgBase.selectAll('path.country')
 .classed('quiz-rank', false)
@@ -5426,7 +5462,8 @@ const SYS_LAYERS = [
 { id: 'tropics', name: '南回帰線と北回帰線' },
 { id: 'graticule', name: '緯度・経度' },
 { id: 'rivers', name: '河川' },
-{ id: 'climate', name: '気候区分' }
+{ id: 'climate', name: '気候区分' },
+{ id: 'agriculture', name: '農業区分' }
 ];
 function updateActiveLayerBadge() {
 const el = $('active-layer-name'), layer = activeLayer();
@@ -5452,9 +5489,11 @@ updateActiveLayerBadge();
 ensureOrder();
 const list = $('layer-list');
 list.innerHTML = '';
+const sysGrid=document.createElement('div'); sysGrid.className='sys-layer-grid'; list.appendChild(sysGrid);
 SYS_LAYERS.forEach(sl => {
 const on = sl.id === 'rivers' ? state.showRivers
 : sl.id === 'climate' ? state.showClimate
+: sl.id === 'agriculture' ? state.showAgriculture
 : state.guides[sl.id];
 const div = document.createElement('div');
 div.className = 'layer-item sys' + (on ? '' : ' off');
@@ -5471,7 +5510,7 @@ meta = CLIMATE_LEGEND.map(g =>
 div.innerHTML = `
         <button class="eye ${on ? '' : 'off'}" data-act="sys-eye" title="${on ? '非表示' : '表示'}" aria-label="表示切替">${on ? ICON.eye : ICON.eyeOff}</button>
         <div class="lbody"><div class="lname-static" style="font-weight:600">${esc(sl.name)}</div>${meta ? `<div class="lmeta clim-legend">${meta}</div>` : ''}</div>`;
-list.appendChild(div);
+sysGrid.appendChild(div);
 });
 const sep = document.createElement('div');
 sep.className = 'layer-sep';
@@ -5608,15 +5647,24 @@ $('layer-list').addEventListener('click', e => {
 const item = e.target.closest('.layer-item');
 if (!item) return;
 if (item.dataset.sys) {
-if (e.target.closest('button') || window.matchMedia('(max-width: 600px)').matches) {
+if (e.target.closest('button') || e.target.closest('.lbody') || window.matchMedia('(max-width: 600px)').matches) {
 const sid = item.dataset.sys;
 if (sid === 'rivers') {
 state.showRivers = !state.showRivers;
 svgLines.select('.rivers').classed('off', !state.showRivers);
 } else if (sid === 'climate') {
 state.showClimate = !state.showClimate;
+if (state.showClimate) state.showAgriculture = false;
 svgBase.select('.climate').classed('off', !state.showClimate);
-updateClimateLegend();
+svgBase.select('.agriculture').classed('off', !state.showAgriculture);
+updateAgricultureLegend(); updateClimateLegend();
+} else if (sid === 'agriculture') {
+if (!agricultureFeats.length && dataReady) { showToast('農業区分データを読み込めませんでした'); return; }
+state.showAgriculture = !state.showAgriculture;
+if (state.showAgriculture) state.showClimate = false;
+svgBase.select('.climate').classed('off', !state.showClimate);
+svgBase.select('.agriculture').classed('off', !state.showAgriculture);
+updateAgricultureLegend(); updateClimateLegend();
 } else {
 state.guides[sid] = !state.guides[sid];
 applyGuides();
@@ -6924,13 +6972,14 @@ updateUI();
 try {
 const base = 'https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/';
 const climateUrl = 'https://cdn.jsdelivr.net/gh/circleofconfusion/climate-map@master/topojson/1976-2000.geojson';
-const [countries, rivers, lakes, climate] = await Promise.all([
+const [countries, rivers, lakes, climate, agriculture] = await Promise.all([
 loadGeoCached(base + 'ne_50m_admin_0_countries.geojson', 'ne50-countries-v1'),
 loadGeoCached(base + 'ne_50m_rivers_lake_centerlines.geojson', 'ne50-rivers-v1'),
 loadGeoCached(base + 'ne_50m_lakes.geojson', 'ne50-lakes-v1').catch(() => null),
-loadGeoCached(climateUrl, 'koppen-1976-2000-v1').catch(err => { console.warn('climate load failed', err); return null; })
+loadGeoCached(climateUrl, 'koppen-1976-2000-v1').catch(err => { console.warn('climate load failed', err); return null; }),
+d3.json('agriculture.geojson?v=92').catch(err=>{console.warn('agriculture load failed',err);return null;})
 ]);
-prepareData(countries, rivers, lakes, climate);
+prepareData(countries, rivers, lakes, climate, agriculture);
 } catch (err) {
 console.error(err);
 $('loading').textContent = '地図データの読み込みに失敗しました。通信状況を確認して再読み込みしてください。';
@@ -6945,7 +6994,7 @@ renderPins();
 renderNotes();
 applyTf();
 $('loading').classList.add('hidden');
-updateClimateLegend();
+updateClimateLegend(); updateAgricultureLegend();
 initSync();
 setTimeout(checkUpdate, 4000);
 setInterval(checkUpdate, 5 * 60 * 1000);
