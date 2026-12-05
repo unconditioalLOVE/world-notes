@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const W = 1000;
-const BUILD = '2026-12-05-v94';
+const BUILD = '2026-12-05-v96';
 const KEY = 'world-notes-v4';
 const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
 const TAP_DIST = 8;
@@ -1013,6 +1013,18 @@ const AGRICULTURE_LEGEND = [
 const AGRICULTURE_COLORS = AGRICULTURE_LEGEND.flatMap(g => g.items.map(x=>x[1]));
 const AGRICULTURE_LABELS = AGRICULTURE_LEGEND.flatMap(g => g.items.map(x => x[0]));
 let climateFeats = [], agricultureFeats = [];
+let climateDrawPaths = [], agricultureDrawPaths = [];
+// Keep all projected subpaths unchanged; batch by classification for SVG rendering.
+// The source features remain available for quiz questions and future editing.
+function batchZonePaths(features) {
+const groups = new Map();
+for (const f of features) {
+const key = String(f.code);
+if (!groups.has(key)) groups.set(key, { code: f.code, color: f.color, parts: [] });
+groups.get(key).parts.push(f._d);
+}
+return Array.from(groups.values(), g => ({ code: g.code, color: g.color, _d: g.parts.join(' ') }));
+}
 function prepareData(countries, rivers, lakes, climate, agriculture) {
 feats = splitTaiwan(countries.features || []).map(f => {
 const p = f.properties || {};
@@ -1042,6 +1054,8 @@ agricultureFeats = (agriculture?.features || []).map(f => {
 const code = Number(f.properties?.code), d = pathGen(f), label = AGRICULTURE_LABELS[code - 1];
 return d && label && AGRICULTURE_COLORS[code - 1] ? { code, label, _d: d, _b: pathGen.bounds(f), color: AGRICULTURE_COLORS[code - 1] } : null;
 }).filter(Boolean);
+climateDrawPaths = batchZonePaths(climateFeats);
+agricultureDrawPaths = batchZonePaths(agricultureFeats);
 }
 function buildMap() {
 svgBase.selectAll('*').remove();
@@ -1054,7 +1068,7 @@ bw.append('g').attr('class', 'land')
 .attr('class', 'country').attr('d', d => d._d);
 bw.append('g').attr('class', 'climate' + (state.showClimate ? '' : ' off'))
 .attr('clip-path','url(#agriculture-land-clip)')
-.selectAll('path').data(climateFeats).join('path')
+.selectAll('path').data(climateDrawPaths).join('path')
 .attr('class', 'climate-zone')
 .attr('d', d => d._d)
 .attr('fill', d => d.color)
@@ -1064,7 +1078,7 @@ const agClip = defs.append('clipPath').attr('id','agriculture-land-clip').attr('
 agClip.selectAll('path').data(feats).join('path').attr('d',f=>f._d);
 bw.append('g').attr('class','agriculture'+(state.showAgriculture?'':' off'))
 .attr('clip-path','url(#agriculture-land-clip)')
-.selectAll('path').data(agricultureFeats).join('path').attr('class','agriculture-zone')
+.selectAll('path').data(agricultureDrawPaths).join('path').attr('class','agriculture-zone')
 .attr('d',f=>f._d).attr('fill',f=>f.color).attr('stroke','none');
 bw.append('g').attr('class','zone-quiz off');
 bw.append('g').attr('class', 'lakes')
@@ -4816,7 +4830,7 @@ svgPins.style('display', 'none');
 const guides = document.getElementById('svg-guides');
 if (guides) guides.style.display = 'none';
 svgBase.selectAll('path.country').classed('quiz-rank', false).style('fill', null);
-const matches = (q.kind === 'climate' ? climateFeats : agricultureFeats).filter(f => String(f.code) === String(q.code));
+const matches = (q.kind === 'climate' ? climateDrawPaths : agricultureDrawPaths).filter(f => String(f.code) === String(q.code));
 const layer = svgBase.select('.zone-quiz');
 layer.classed('off', false);
 layer.selectAll('*').remove();
