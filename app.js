@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const W = 1000;
-const BUILD = '2026-12-05-v101';
+const BUILD = '2026-12-05-v103';
 const KEY = 'world-notes-v4';
 const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
 const TAP_DIST = 8;
@@ -25,9 +25,14 @@ body: '<path d="M2.5,0 V5" stroke="currentColor" stroke-width="1" fill="none"/>'
 { id: 'cross', name: '十字', w: 11, h: 11,
 body: '<path d="M3.5,5.5 H7.5 M5.5,3.5 V7.5" stroke="currentColor" stroke-width="1" fill="none"/>' }
 ];
-const KINDS = [
+const GEO_PIN_ATTRS = [
 { id: 'normal', name: '通常' },
 { id: 'capital', name: '首都' },
+{ id: 'largest', name: '最大都市' },
+{ id: 'primate', name: 'プライメートシティ' }
+];
+const HISTORY_PIN_KINDS = [
+{ id: 'normal', name: '通常' },
 { id: 'ruin', name: '遺跡' }
 ];
 const SIZE = {
@@ -601,6 +606,33 @@ const outgoingText = () => isHistory() ? 'g' : 'h';
 const otherModeName = () => isHistory() ? '地理' : '世界史';
 const shareFlag = p => isReflected(p) ? incomingFlag() : outgoingFlag();
 const pinKind = p => isHistory() && p.historyRuin ? 'ruin' : p.kind;
+const pinHasCapital = p => !isHistory() && pinKind(p) === 'capital';
+const pinHasLargest = p => !isHistory() && !!p?.largestCity;
+const pinHasPrimate = p => !isHistory() && !!p?.primateCity;
+const pinIsSpecial = p => pinKind(p) === 'ruin' || pinHasCapital(p) || pinHasLargest(p) || pinHasPrimate(p);
+function pinBadgeDefs(p) {
+if (!p) return [];
+if (pinKind(p) === 'ruin') return [{ kind: 'ruin', label: '遺跡' }];
+const out = [];
+if (pinHasCapital(p)) out.push({ kind: 'capital', label: '首都' });
+if (pinHasLargest(p)) out.push({ kind: 'largest', label: '最大都市' });
+if (pinHasPrimate(p)) out.push({ kind: 'primate', label: 'プライメートシティ' });
+return out;
+}
+function renderPinBadges(p) {
+const host = $('pin-v-badges');
+if (!host) return;
+host.innerHTML = '';
+const defs = pinBadgeDefs(p);
+defs.forEach(d => {
+const el = document.createElement('div');
+el.className = 'badge';
+el.dataset.kind = d.kind;
+el.textContent = d.label;
+host.appendChild(el);
+});
+host.classList.toggle('hidden', defs.length === 0);
+}
 const pinTitle = p => isReflected(p) ? (p[incomingText()]?.title ?? p.title ?? '') : (p.title || '');
 const pinMemo = p => isReflected(p) ? (p[incomingText()]?.memo ?? p.memo ?? '') : (p.memo || '');
 function setPinText(p, field, v) {
@@ -722,7 +754,7 @@ return ll && isFinite(ll[0]) && isFinite(ll[1]) && Math.abs(ll[1]) < 85 ? [round
 };
 const pins = (d.pins || []).map(p => {
 const ll = conv([p.x, p.y]);
-return ll && { id: p.id, lon: ll[0], lat: ll[1], title: p.title || '', memo: p.memo || '', kind: 'normal' };
+return ll && { id: p.id, lon: ll[0], lat: ll[1], title: p.title || '', memo: p.memo || '', kind: 'normal', largestCity: !!p.largestCity, primateCity: !!p.primateCity };
 }).filter(Boolean);
 const layers = (d.layers || []).map(l => ({
 id: l.id, name: l.name, visible: l.visible !== false, fills: [],
@@ -787,7 +819,9 @@ state.pins = (Array.isArray(d.pins) ? d.pins : [])
 .map(p => ({
 id: p.id || 'P' + uid(), lon: p.lon, lat: p.lat,
 title: p.title || '', memo: p.memo || '',
-kind: p.kind === 'capital' ? 'capital' : (isHistory() && p.kind === 'ruin' ? 'ruin' : 'normal'),
+kind: isHistory() ? (p.kind === 'ruin' ? 'ruin' : 'normal') : (p.kind === 'capital' ? 'capital' : 'normal'),
+largestCity: !isHistory() && !!p.largestCity,
+primateCity: !isHistory() && !!p.primateCity,
 ...((!isHistory() && p.historyRuin === true) ? { historyRuin: true } : {}),
 ...((!isHistory() && p.inHistory === true) ? { inHistory: true } : {}),
 ...((isHistory() && p.inGeo === true) ? { inGeo: true } : {}),
@@ -1358,23 +1392,29 @@ const f = key && byKey.get(key);
 if (f) hl.attr('d', f._d).classed('hidden', false);
 else hl.classed('hidden', true);
 }
-const pinShape = kind => (kind === 'capital'
-? '<circle class="halo" r="6.8"/><circle class="cap" r="4"/>'
-: kind === 'ruin' ? '<circle class="halo" r="6.8"/><path class="ruin" d="M0,-5 L5,0 L0,5 L-5,0 Z"/>'
-: '<circle class="halo" r="6.8"/><circle class="dot" r="4"/>');
+const primateMarks = '<path class="primate-mark" d="M-10.5 -4 L-13 -1.5 L-10.5 1 M4 -10.5 L1.5 -13 L-1 -10.5 M10.5 -4 L13 -1.5 L10.5 1 M-4 10.5 L-1 13 L1.5 10.5"/>';
+const pinShape = p => {
+const kind = pinKind(p);
+if (kind === 'ruin') return '<circle class="halo" r="6.8"/><path class="ruin" d="M0,-5 L5,0 L0,5 L-5,0 Z"/>';
+let out = '<circle class="halo" r="6.8"/>';
+if (pinHasLargest(p)) out += '<circle class="largest-ring" r="5.6"/>';
+out += pinHasCapital(p) ? '<circle class="cap" r="3.6"/>' : '<circle class="dot" r="3.6"/>';
+if (pinHasPrimate(p)) out += primateMarks;
+return out;
+};
 function renderPins() {
 const root = svgPins.select('g.pins');
 if (root.empty()) return;
 const sel = root.selectAll('g.pin').data(visiblePins().filter(p=>pinFilter==='all'||(pinFilter==='memo')===!!String(pinMemo(p)).trim()), d => d.id);
 sel.exit().remove();
 const all = sel.enter().append('g').merge(sel);
-all.attr('class', d => `pin kind-${pinKind(d) || 'normal'}${state.pqId && d.id === state.pqId ? ' pq-target' : ''}${String(pinMemo(d)).trim() ? ' has-pin-memo' : ''}`);
+all.attr('class', d => `pin kind-${pinKind(d) || 'normal'}${pinHasLargest(d) ? ' attr-largest' : ''}${pinHasPrimate(d) ? ' attr-primate' : ''}${state.pqId && d.id === state.pqId ? ' pq-target' : ''}${String(pinMemo(d)).trim() ? ' has-pin-memo' : ''}`);
 all.each(function (d) {
 const g = d3.select(this);
-const sig = (pinKind(d) || 'normal') + '|' + pinTitle(d) + '|' + (d.id === state.pqId ? 'q' : '') + '|' + (d.id === state.selectedPinId ? '1' : '0');
+const sig = [pinKind(d) || 'normal', pinHasLargest(d) ? 'L' : '-', pinHasPrimate(d) ? 'P' : '-', pinTitle(d), d.id === state.pqId ? 'q' : '', d.id === state.selectedPinId ? '1' : '0'].join('|');
 if (this._sig === sig) return;
 this._sig = sig;
-g.html(pinShape(pinKind(d)));
+g.html(pinShape(d));
 if (d.id === state.selectedPinId) g.append('circle').attr('class', 'sel').attr('r', 11);
 if (state.pqId && d.id === state.pqId) g.append('circle').attr('class', 'pqring').attr('r', 15);
 if (pinTitle(d)) g.append('text').attr('class', 'lbl').attr('x', 11).attr('y', 4).text(pinTitle(d));
@@ -1401,7 +1441,7 @@ const label = this.querySelector('.lbl');
 this.style.setProperty('--pin-scale', scale);
 if (!label) return;
 label.setAttribute('x', 11 * scale);
-const priority = d.id === state.selectedPinId ? 3 : pinKind(d) === 'capital' ? 2 : pinKind(d) === 'ruin' ? 1 : 0;
+const priority = d.id === state.selectedPinId ? 4 : pinKind(d) === 'ruin' ? 3 : pinHasCapital(d) ? 3 : pinHasPrimate(d) ? 2 : pinHasLargest(d) ? 1 : 0;
 label.style.visibility = 'hidden';
 if (px < -10 || px > sw + 10 || py < -10 || py > sh + 10) return;
 const text = label.textContent;
@@ -1992,6 +2032,7 @@ else {
 $('pin-title').value = pinTitle(p); $('pin-memo').value = pinMemo(p);
 $('pin-v-title').textContent = pinTitle(p) || '（無題）';
 $('pin-v-memo').textContent = pinMemo(p);
+renderPinBadges(p);
 refreshPinShare(p); markKinds();
 }
 }
@@ -2751,9 +2792,7 @@ $('pin-v-title').textContent = pinTitle(pin) || '（無題）';
 const memo = pinMemo(pin).trim();
 $('pin-v-memo').textContent = pinMemo(pin);
 $('pin-v-memo').classList.toggle('hidden', !memo);
-$('pin-v-badge').textContent = pinKind(pin) === 'ruin' ? '遺跡' : '首都';
-$('pin-v-badge').dataset.kind = pinKind(pin);
-$('pin-v-badge').classList.toggle('hidden', !['capital', 'ruin'].includes(pinKind(pin)));
+renderPinBadges(pin);
 refreshPinShare(pin);
 markKinds();
 setPanel('pin');
@@ -2781,9 +2820,18 @@ note.classList.toggle('hidden', !reflected);
 function markKinds() {
 const p = curPin();
 $('kind-chips').querySelectorAll('button').forEach(b => {
-b.classList.toggle('active', !!p && b.dataset.kind === pinKind(p));
-b.classList.toggle('hidden', b.dataset.kind === 'ruin' && !isHistory());
-b.disabled = isReflected(p);
+const k = b.dataset.kind;
+let active = false, hidden = false;
+if (isHistory()) {
+active = !!p && ((k === 'ruin' && pinKind(p) === 'ruin') || (k === 'normal' && pinKind(p) !== 'ruin'));
+hidden = !['normal', 'ruin'].includes(k);
+} else {
+active = !!p && ((k === 'normal' && !pinHasCapital(p) && !pinHasLargest(p) && !pinHasPrimate(p)) || (k === 'capital' && pinHasCapital(p)) || (k === 'largest' && pinHasLargest(p)) || (k === 'primate' && pinHasPrimate(p)));
+hidden = k === 'ruin';
+}
+b.classList.toggle('active', active);
+b.classList.toggle('hidden', hidden);
+b.disabled = !p || isReflected(p);
 });
 }
 function openCountry(f) {
@@ -3763,7 +3811,7 @@ it.note.trim() ? h('p', { class: 'rk-note' }, it.note) : null);
 const main = h('div', { class: 'rk-main' }, rankEl, body);
 const card = h('article', { class: 'rk-card', 'data-id': it.id }, main);
 if (state.edit) {
-main.append(rkGrip(rkLabel(it), 'item'));
+// Rank cards are always ordered by world rank; category reordering remains available.
 card.append(h('div', { class: 'rk-actions' },
 h('button', { class: 'chip-btn', type: 'button', 'data-act': 'edit', onclick: () => rkOpenForm(it.id) }, '編集'),
 h('button', { class: 'chip-btn danger', type: 'button', 'data-act': 'del', onclick: () => rkDelete(it.id) }, '削除')));
@@ -3785,7 +3833,7 @@ return;
 }
 const list = h('div', { class: 'rk-cats' });
 e.cats.forEach(cat => {
-const items = e.items.filter(i => i.cat === cat), ck = key + '\n' + cat, open = !rk.closed.has(ck);
+const items = e.items.filter(i => i.cat === cat).sort((a,b) => (a.rank || Infinity) - (b.rank || Infinity)), ck = key + '\n' + cat, open = !rk.closed.has(ck);
 const toggle = h('button', { class: 'rk-toggle', type: 'button', 'aria-expanded': String(open) },
 h('i', {}), h('span', {}, cat), h('small', {}, String(items.length)));
 const section = h('section', { class: 'rk-cat' + (open ? '' : ' closed'), 'data-cat': cat },
@@ -6898,14 +6946,26 @@ save(); renderPins();
 if (state.panel === 'pin') refreshPinShare(p);
 };
 const kc = $('kind-chips');
-KINDS.forEach(k => {
+[...GEO_PIN_ATTRS, ...HISTORY_PIN_KINDS.filter(k => k.id === 'ruin')].forEach(k => {
 const b = document.createElement('button');
 b.dataset.kind = k.id; b.textContent = k.name;
 b.onclick = () => {
-const p = curPin(); if (!p || !state.edit || isReflected(p) || (!isHistory() && k.id === 'ruin')) return;
-const before = p.kind, after = k.id;
+const p = curPin();
+if (!p || !state.edit || isReflected(p)) return;
+if (isHistory()) {
+const before = p.kind;
+const after = k.id === 'ruin' ? 'ruin' : 'normal';
 if (before !== after) perform({ label: "ピンの種類変更", undo() { p.kind = before; }, redo() { p.kind = after; } });
-markKinds();
+} else {
+const prev = { kind: p.kind, largestCity: !!p.largestCity, primateCity: !!p.primateCity };
+let next = { ...prev };
+if (k.id === 'normal') next = { kind: 'normal', largestCity: false, primateCity: false };
+else if (k.id === 'capital') next.kind = prev.kind === 'capital' ? 'normal' : 'capital';
+else if (k.id === 'largest') next.largestCity = !prev.largestCity;
+else if (k.id === 'primate') next.primateCity = !prev.primateCity;
+if (prev.kind !== next.kind || prev.largestCity !== next.largestCity || prev.primateCity !== next.primateCity) perform({ label: "ピンの属性変更", undo() { p.kind = prev.kind; p.largestCity = prev.largestCity; p.primateCity = prev.primateCity; }, redo() { p.kind = next.kind; p.largestCity = next.largestCity; p.primateCity = next.primateCity; } });
+}
+renderPins(); renderPinBadges(curPin()); markKinds();
 };
 kc.appendChild(b);
 });
@@ -7506,7 +7566,7 @@ const geo = geography(), hist = history();
 const describe = (p, key = null) => ({ id: p.id, title: key ? (p[key]?.title ?? p.title) : p.title, memo: key ? (p[key]?.memo ?? p.memo) : p.memo, lon: p.lon, lat: p.lat, sharedFromGeography: key === 'h', sharedFromHistory: key === 'g' });
 const byMode = (m, pins) => ({ pins, countries: Object.entries(m.countries || {}).map(([key,c]) => ({ key, name: countryNameByKey(key), blocks: c.blocks || [] })), notes: (m.layers || []).flatMap(l => (l.notes || []).map(n => ({layer:l.name,text:n.text,lon:n.lon,lat:n.lat}))) });
 return { mode: state.mode, modeName: isHistory() ? '世界史モード' : '地理モード', modes: { '地理モード': byMode(geo, geo.pins.map(p => describe(p)).concat(hist.pins.filter(p => p.inGeo).map(p => describe(p,'g')))), '世界史モード': byMode(hist, hist.pins.map(p => describe(p)).concat(geo.pins.filter(p => p.inHistory).map(p => describe(p,'h')))) }, selectedPinId: state.selectedPinId, selectedCountryKey: state.selectedCountryKey,
-pins: visiblePins().map(p => ({ id: p.id, title: pinTitle(p), memo: pinMemo(p), lon: p.lon, lat: p.lat, kind: p.kind })),
+pins: visiblePins().map(p => ({ id: p.id, title: pinTitle(p), memo: pinMemo(p), lon: p.lon, lat: p.lat, kind: p.kind, largestCity: !!p.largestCity, primateCity: !!p.primateCity })),
 countries: [...keys].map(key => ({ key, name: countryNameByKey(key), blocks: (countryFor(key)?.blocks || []).map(({id,x,y,w,h,...data}) => data) })),
 notes: state.layers.flatMap(l => l.notes.map(n => ({ layer: l.name, id: n.id, text: n.text, lon: n.lon, lat: n.lat }))) };
 }
