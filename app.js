@@ -1011,6 +1011,7 @@ const AGRICULTURE_LEGEND = [
 {g:'その他',items:[['非農牧業地域','#4c4c4c']]}
 ];
 const AGRICULTURE_COLORS = AGRICULTURE_LEGEND.flatMap(g => g.items.map(x=>x[1]));
+const AGRICULTURE_LABELS = AGRICULTURE_LEGEND.flatMap(g => g.items.map(x => x[0]));
 let climateFeats = [], agricultureFeats = [];
 function prepareData(countries, rivers, lakes, climate, agriculture) {
 feats = splitTaiwan(countries.features || []).map(f => {
@@ -1034,12 +1035,12 @@ climateFeats = climate.features.map(f => {
 const code = (f.properties && (f.properties.CODE || f.properties.code || f.properties.GRIDCODE)) || '';
 const d = pathGen(f) || '';
 if (!d || !code) return null;
-return { code: String(code), _d: d, color: climateColor(code) };
+return { code: String(code), label: String(code), _d: d, _b: pathGen.bounds(f), color: climateColor(code) };
 }).filter(Boolean);
 }
 agricultureFeats = (agriculture?.features || []).map(f => {
-const code = Number(f.properties?.code), d = pathGen(f);
-return d && AGRICULTURE_COLORS[code-1] ? { _d:d, color:AGRICULTURE_COLORS[code-1] } : null;
+const code = Number(f.properties?.code), d = pathGen(f), label = AGRICULTURE_LABELS[code - 1];
+return d && label && AGRICULTURE_COLORS[code - 1] ? { code, label, _d: d, _b: pathGen.bounds(f), color: AGRICULTURE_COLORS[code - 1] } : null;
 }).filter(Boolean);
 }
 function buildMap() {
@@ -1065,6 +1066,7 @@ bw.append('g').attr('class','agriculture'+(state.showAgriculture?'':' off'))
 .attr('clip-path','url(#agriculture-land-clip)')
 .selectAll('path').data(agricultureFeats).join('path').attr('class','agriculture-zone')
 .attr('d',f=>f._d).attr('fill',f=>f.color).attr('stroke','none');
+bw.append('g').attr('class','zone-quiz off');
 bw.append('g').attr('class', 'lakes')
 .selectAll('path').data(lakeFeats).join('path')
 .attr('class', 'lake').attr('d', d => d._d);
@@ -3877,7 +3879,8 @@ qIdx: -1,
 qKey: null,
 qRevealed: false,
 quizMapOn: false,
-quizPlaying: false
+quizPlaying: false,
+zoneQuiz: null
 };
 function seedInitialStats() {
 const items = [
@@ -4763,7 +4766,169 @@ out.push({ key, statId: sid, metric: m.id, item: it, block });
 });
 return out;
 }
+function zoneQuizCandidates(kind, reviewOnly) {
+const rv = state.quizReview || [];
+const src = kind === 'climate' ? climateFeats : agricultureFeats;
+const map = new Map();
+for (const f of src) {
+const code = kind === 'climate' ? String(f.code || '') : Number(f.code);
+if (kind !== 'climate' && !Number.isFinite(code)) continue;
+const key = `zone:${kind}:${code}`;
+if (reviewOnly && !rv.includes(key)) continue;
+if (!map.has(code)) map.set(code, {
+key,
+kind,
+code,
+name: kind === 'climate' ? String(f.label || f.code || '') : String(f.label || ''),
+label: kind === 'climate' ? String(f.label || f.code || '') : String(f.label || ''),
+count: 0
+});
+map.get(code).count++;
+}
+return [...map.values()].sort((a, b) => String(a.label).localeCompare(String(b.label), 'ja'));
+}
+function updateZoneQuizCount() {
+const el = $('cq-count');
+if (!el) return;
+const c = zoneQuizCandidates('climate', false).length, cr = zoneQuizCandidates('climate', true).length;
+const a = zoneQuizCandidates('agriculture', false).length, ar = zoneQuizCandidates('agriculture', true).length;
+el.textContent = `気候区分: ${c}問 ／ 要復習: ${cr}問　｜　農業区分: ${a}問 ／ 要復習: ${ar}問`;
+}
+function zoneQuizName(q) {
+if (!q) return '';
+return q.kind === 'climate' ? `気候区分「${q.label}」` : `農業区分「${q.label}」`;
+}
+function clearZoneQuizOverlay() {
+const layer = svgBase.select('.zone-quiz');
+if (!layer.empty()) { layer.classed('off', true); layer.selectAll('*').remove(); }
+}
+function applyZoneQuizMap(q) {
+st.quizMapOn = true;
+document.getElementById('app')?.classList.add('quiz-map-mode');
+try {
+svgBase.select('.climate').classed('off', true);
+svgBase.select('.agriculture').classed('off', true);
+svgLines.select('.rivers').classed('off', true);
+svgLines.select('.fills').style('display', 'none');
+svgLines.select('.fills-above').style('display', 'none');
+svgPins.style('display', 'none');
+[cBelow, cAbove, cTop].forEach(c => { if (c) c.style.display = 'none'; });
+const guides = document.getElementById('svg-guides');
+if (guides) guides.style.display = 'none';
+svgBase.selectAll('path.country').classed('quiz-rank', false).style('fill', null);
+const matches = (q.kind === 'climate' ? climateFeats : agricultureFeats).filter(f => String(f.code) === String(q.code));
+const layer = svgBase.select('.zone-quiz');
+layer.classed('off', false);
+layer.selectAll('*').remove();
+layer.selectAll('path.zone-halo').data(matches).join('path')
+.attr('class', 'zone-halo')
+.attr('d', d => d._d)
+.attr('fill', 'none')
+.attr('stroke', '#ffffff')
+.attr('stroke-width', 4.6)
+.attr('stroke-linejoin', 'round')
+.attr('stroke-linecap', 'round')
+.attr('vector-effect', 'non-scaling-stroke');
+layer.selectAll('path.zone-outline').data(matches).join('path')
+.attr('class', 'zone-outline')
+.attr('d', d => d._d)
+.attr('fill', 'none')
+.attr('stroke', '#111111')
+.attr('stroke-width', 2.2)
+.attr('stroke-linejoin', 'round')
+.attr('stroke-linecap', 'round')
+.attr('vector-effect', 'non-scaling-stroke');
+return matches;
+} catch (e) {
+console.warn('applyZoneQuizMap', e);
+return [];
+}
+}
+function startZoneQuiz(kind, reviewOnly) {
+const pool = zoneQuizCandidates(kind, !!reviewOnly);
+if (!pool.length) {
+showToast(reviewOnly ? '要復習の問題がありません' : (kind === 'climate' ? '出題できる気候区分がありません' : '出題できる農業区分がありません'));
+return;
+}
+for (let i = pool.length - 1; i > 0; i--) {
+const j = Math.floor(Math.random() * (i + 1));
+[pool[i], pool[j]] = [pool[j], pool[i]];
+}
+st.zoneQuiz = { kind, pool, idx: -1, revealed: false };
+hideMemoQuizHome();
+for (const id of ['quiz-home','pq-home','mq-home','quiz-review-list-view','quiz-play']) $(id)?.classList.add('hidden');
+$('quiz-panel')?.classList.add('hidden');
+const fl = $('quiz-float');
+if (fl) { fl.classList.remove('hidden'); fl.style.display = 'block'; }
+setQuizPlaying(true);
+$('app')?.classList.remove('panel-open');
+state.panel = 'quiz';
+if (typeof syncDock === 'function') syncDock();
+nextZoneQuiz();
+}
+function endZoneQuizToHome() {
+st.zoneQuiz = null;
+clearQuizMapMode();
+setQuizPlaying(false);
+$('quiz-float')?.classList.add('hidden');
+openQuizPanel();
+}
+function nextZoneQuiz() {
+if (!st.zoneQuiz) return;
+st.zoneQuiz.idx++;
+if (st.zoneQuiz.idx >= st.zoneQuiz.pool.length) {
+showToast('一通り出題しました');
+endZoneQuizToHome();
+return;
+}
+st.qKey = st.zoneQuiz.pool[st.zoneQuiz.idx].key;
+st.qRevealed = false;
+st.qMarked = false;
+renderZoneQuizQuestion();
+}
+function renderZoneQuizQuestion() {
+const q = st.zoneQuiz && st.zoneQuiz.pool[st.zoneQuiz.idx];
+if (!q) return;
+applyZoneQuizMap(q);
+$('btn-quiz-next')?.classList.add('hidden');
+$('btn-quiz-next-float')?.classList.add('hidden');
+$('quiz-float-table')?.classList.add('hidden');
+const lab = $('quiz-map-label');
+if (lab) lab.innerHTML = `<small>${esc(q.kind === 'climate' ? '気候区分クイズ' : '農業区分クイズ')}</small><strong>この区分は？</strong>`;
+const fl = $('quiz-float');
+if (fl) { fl.classList.remove('hidden'); fl.style.display = 'block'; }
+const fa = $('quiz-float-answer');
+if (fa) { fa.textContent = ''; fa.classList.add('hidden'); }
+$('quiz-float-result')?.classList.add('hidden');
+$('btn-quiz-reveal-float')?.classList.remove('hidden');
+$('app')?.classList.remove('panel-open');
+}
+function revealZoneQuiz() {
+const q = st.zoneQuiz && st.zoneQuiz.pool[st.zoneQuiz.idx];
+if (!q) return;
+st.qRevealed = true;
+const fa = $('quiz-float-answer');
+if (fa) { fa.textContent = `正解: ${zoneQuizName(q)}`; fa.classList.remove('hidden'); }
+$('btn-quiz-reveal-float')?.classList.add('hidden');
+$('quiz-float-result')?.classList.remove('hidden');
+}
+function markZoneQuiz(ok) {
+const key = st.qKey;
+if (!key || st.qMarked) return;
+st.qMarked = true;
+if (!ok) {
+recordQuizMiss(key);
+if (!(state.quizReview || []).includes(key)) state.quizReview = [...(state.quizReview || []), key];
+} else {
+state.quizReview = (state.quizReview || []).filter(k => k !== key);
+}
+save();
+$('quiz-float-result')?.classList.add('hidden');
+$('btn-quiz-next-float')?.classList.remove('hidden');
+updateZoneQuizCount();
+}
 function openQuizPanel() {
+st.zoneQuiz = null;
 resetMemoQuizViews();
 if (isHistory()) { openPinQuizPanel(); return; }
 $('pq-home')?.classList.add('hidden');
@@ -4779,9 +4944,11 @@ updateUI();
 const n = quizCandidates(false).length;
 const nr = quizCandidates(true).length;
 $('quiz-stats-count').textContent = `出題可能: ${n} 問 ／ 要復習: ${nr} 問`;
+updateZoneQuizCount();
 showMemoQuizHome();
 }
 function closeQuizPanel() {
+st.zoneQuiz = null;
 resetMemoQuizViews();
 pqClear();
 clearQuizMapMode();
@@ -5065,6 +5232,7 @@ svgLines.select('.fills').style('display', null);
 svgLines.select('.fills-above').style('display', null);
 svgBase.select('.climate').classed('off', !state.showClimate);
 svgBase.select('.agriculture').classed('off', !state.showAgriculture);
+clearZoneQuizOverlay();
 updateAgricultureLegend();
 svgLines.select('.rivers').classed('off', !state.showRivers);
 svgBase.selectAll('path.country')
@@ -5388,6 +5556,7 @@ return {key:pqKey(p), name:String(text?.title ?? p.title ?? '').trim(), kind:'�
 }).filter(q => q.name && rv.includes(q.key));
 return [
 { label: '世界統計', rows: quizCandidates(true).map(q => ({key:q.key, name:q.item.name, kind:metricLabel(q.metric), memo:FIELD_JA[q.item.field] || ''})) },
+{ label: '区分', rows: [...zoneQuizCandidates('climate', true).map(q => ({ key:q.key, name:q.label, kind:'気候区分', memo:'' })), ...zoneQuizCandidates('agriculture', true).map(q => ({ key:q.key, name:q.label, kind:'農業区分', memo:'' }))] },
 { label: '地名', rows: pins },
 { label: 'メモ', rows: [...memoQuizCandidates(true,'geo'), ...memoQuizCandidates(true,'history')] }
 ];
@@ -5439,16 +5608,20 @@ showMemoQuizHome();
 });
 $('btn-quiz-start')?.addEventListener('click', () => startQuiz(false));
 $('btn-quiz-review')?.addEventListener('click', () => startQuiz(true));
-$('btn-quiz-reveal')?.addEventListener('click', revealQuiz);
-$('btn-quiz-end')?.addEventListener('click', endQuizToHome);
-$('btn-quiz-ok')?.addEventListener('click', () => quizMark(true));
-$('btn-quiz-ng')?.addEventListener('click', () => quizMark(false));
-$('btn-quiz-next')?.addEventListener('click', nextQuiz);
-$('btn-quiz-next-float')?.addEventListener('click', nextQuiz);
-$('btn-quiz-reveal-float')?.addEventListener('click', revealQuiz);
-$('btn-quiz-end-float')?.addEventListener('click', endQuizToHome);
-$('btn-quiz-ok-float')?.addEventListener('click', () => quizMark(true));
-$('btn-quiz-ng-float')?.addEventListener('click', () => quizMark(false));
+$('btn-cq-climate-start')?.addEventListener('click', () => startZoneQuiz('climate', false));
+$('btn-cq-climate-review')?.addEventListener('click', () => startZoneQuiz('climate', true));
+$('btn-cq-agri-start')?.addEventListener('click', () => startZoneQuiz('agriculture', false));
+$('btn-cq-agri-review')?.addEventListener('click', () => startZoneQuiz('agriculture', true));
+$('btn-quiz-reveal')?.addEventListener('click', () => st.zoneQuiz ? revealZoneQuiz() : revealQuiz());
+$('btn-quiz-end')?.addEventListener('click', () => st.zoneQuiz ? endZoneQuizToHome() : endQuizToHome());
+$('btn-quiz-ok')?.addEventListener('click', () => st.zoneQuiz ? markZoneQuiz(true) : quizMark(true));
+$('btn-quiz-ng')?.addEventListener('click', () => st.zoneQuiz ? markZoneQuiz(false) : quizMark(false));
+$('btn-quiz-next')?.addEventListener('click', () => st.zoneQuiz ? nextZoneQuiz() : nextQuiz());
+$('btn-quiz-next-float')?.addEventListener('click', () => st.zoneQuiz ? nextZoneQuiz() : nextQuiz());
+$('btn-quiz-reveal-float')?.addEventListener('click', () => st.zoneQuiz ? revealZoneQuiz() : revealQuiz());
+$('btn-quiz-end-float')?.addEventListener('click', () => st.zoneQuiz ? endZoneQuizToHome() : endQuizToHome());
+$('btn-quiz-ok-float')?.addEventListener('click', () => st.zoneQuiz ? markZoneQuiz(true) : quizMark(true));
+$('btn-quiz-ng-float')?.addEventListener('click', () => st.zoneQuiz ? markZoneQuiz(false) : quizMark(false));
 }
 const ICON = {
 eye: '<svg viewBox="0 0 24 24" class="icon"><path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="12" r="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>',
