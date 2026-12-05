@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const W = 1000;
-const BUILD = '2026-12-05-v96';
+const BUILD = '2026-12-05-v97';
 const KEY = 'world-notes-v4';
 const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
 const TAP_DIST = 8;
@@ -916,6 +916,7 @@ const css = `matrix(${r},0,0,${r},${dx},${dy})`;
 motionCanvases.forEach(c => { c.style.transform = css; });
 motionPreview = true;
 positionPins(true); positionMarks(); positionNotes();
+if (st.zoneQuiz && st.quizMapOn) renderZoneQuizOverlay();
 }
 function patScale() { return Math.pow(2, Math.round(Math.log2(1 / state.transform.k))); }
 function applyPatScale(force) {
@@ -940,7 +941,8 @@ positionPins();
 positionMarks();
 positionNotes();
 positionEditor();
-redraw();
+if (st.zoneQuiz && st.quizMapOn) renderZoneQuizOverlay();
+else redraw();
 if (state.edit && state.tool === 'draw') updateSizePreview();
 renderedTf = { ...state.transform }; lastFullAt = performance.now();
 }
@@ -1014,6 +1016,9 @@ const AGRICULTURE_COLORS = AGRICULTURE_LEGEND.flatMap(g => g.items.map(x=>x[1]))
 const AGRICULTURE_LABELS = AGRICULTURE_LEGEND.flatMap(g => g.items.map(x => x[0]));
 let climateFeats = [], agricultureFeats = [];
 let climateDrawPaths = [], agricultureDrawPaths = [];
+let zoneQuizLandPath = null, zoneQuizLakePath = null;
+const zoneQuizPathCache = new Map();
+let zoneQuizMask = null, zoneQuizEroded = null;
 // Keep all projected subpaths unchanged; batch by classification for SVG rendering.
 // The source features remain available for quiz questions and future editing.
 function batchZonePaths(features) {
@@ -1080,7 +1085,7 @@ bw.append('g').attr('class','agriculture'+(state.showAgriculture?'':' off'))
 .attr('clip-path','url(#agriculture-land-clip)')
 .selectAll('path').data(agricultureDrawPaths).join('path').attr('class','agriculture-zone')
 .attr('d',f=>f._d).attr('fill',f=>f.color).attr('stroke','none');
-bw.append('g').attr('class','zone-quiz off');
+zoneQuizLandPath = null; zoneQuizLakePath = null; zoneQuizPathCache.clear();
 bw.append('g').attr('class', 'lakes')
 .selectAll('path').data(lakeFeats).join('path')
 .attr('class', 'lake').attr('d', d => d._d);
@@ -2656,6 +2661,7 @@ function setPanel(name) {
 if (isHistory() && name === 'stats') return;
 if (st && st.quizPlaying && name !== 'quiz') {
 try { clearQuizMapMode(); } catch (_) { }
+st.zoneQuiz = null;
 try { setQuizPlaying(false); } catch (_) { }
 try { pqClear(); } catch (_) { }
 $('quiz-float')?.classList.add('hidden');
@@ -2667,13 +2673,13 @@ state.panel = name;
 ['layer', 'pin', 'country', 'note', 'sync', 'stats', 'quiz'].forEach(n => {
 const el = $(n + '-panel');
 if (!el) return;
-if (n === 'quiz' && st && st.quizPlaying && ((st.qMode === 'map' && !st.memoQuiz) || st.pinQuiz)) {
+if (n === 'quiz' && st && st.quizPlaying && ((st.qMode === 'map' && !st.memoQuiz) || st.pinQuiz || st.zoneQuiz)) {
 el.classList.add('hidden');
 return;
 }
 el.classList.toggle('hidden', n !== name);
 });
-const panelOpen = !!name && !(st && st.quizPlaying && ((st.qMode === 'map' && !st.memoQuiz) || st.pinQuiz));
+const panelOpen = !!name && !(st && st.quizPlaying && ((st.qMode === 'map' && !st.memoQuiz) || st.pinQuiz || st.zoneQuiz));
 $('app').classList.toggle('panel-open', panelOpen);
 $('app').classList.toggle('country-open', name === 'country');
 $('btn-layers').classList.toggle('active', name === 'layer');
@@ -4801,25 +4807,68 @@ map.get(code).count++;
 }
 return [...map.values()].sort((a, b) => String(a.label).localeCompare(String(b.label), 'ja'));
 }
-function updateZoneQuizCount() {
-const el = $('cq-count');
-if (!el) return;
-const c = zoneQuizCandidates('climate', false).length, cr = zoneQuizCandidates('climate', true).length;
-const a = zoneQuizCandidates('agriculture', false).length, ar = zoneQuizCandidates('agriculture', true).length;
-el.textContent = `気候区分: ${c}問 ／ 要復習: ${cr}問　｜　農業区分: ${a}問 ／ 要復習: ${ar}問`;
+function isZoneQuizMode(mode = st.qMode) {
+return mode === 'climate' || mode === 'agriculture';
 }
 function zoneQuizName(q) {
 if (!q) return '';
 return q.kind === 'climate' ? `気候区分「${q.label}」` : `農業区分「${q.label}」`;
 }
 function clearZoneQuizOverlay() {
-const layer = svgBase.select('.zone-quiz');
-if (!layer.empty()) { layer.classed('off', true); layer.selectAll('*').remove(); }
+const cv = $('zone-quiz-canvas');
+cv.classList.add('hidden');
+cv.width = cv.height = 1;
+// Release the two viewport-sized scratch buffers outside quiz mode.
+zoneQuizMask = zoneQuizEroded = null;
+}
+function renderZoneQuizOverlay() {
+const q = st.zoneQuiz?.pool[st.zoneQuiz.idx];
+if (!q || !st.quizMapOn || !sw || !sh) return;
+const item = (q.kind === 'climate' ? climateDrawPaths : agricultureDrawPaths).find(f => String(f.code) === String(q.code));
+if (!item) return;
+if (!zoneQuizLandPath) zoneQuizLandPath = new Path2D(feats.map(f => f._d).join(' '));
+if (!zoneQuizLakePath) zoneQuizLakePath = new Path2D(lakeFeats.map(f => f._d).join(' '));
+if (!zoneQuizPathCache.has(q.key)) zoneQuizPathCache.set(q.key, new Path2D(item._d));
+const path = zoneQuizPathCache.get(q.key);
+const cv = $('zone-quiz-canvas'), ratio = dpr;
+const w = Math.round(sw * ratio), h = Math.round(sh * ratio);
+const pad = Math.ceil(4 * ratio), mw = w + 2 * pad, mh = h + 2 * pad;
+if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+if (!zoneQuizMask) zoneQuizMask = document.createElement('canvas');
+if (!zoneQuizEroded) zoneQuizEroded = document.createElement('canvas');
+for (const buf of [zoneQuizMask, zoneQuizEroded]) {
+if (buf.width !== mw || buf.height !== mh) { buf.width = mw; buf.height = mh; }
+}
+const mask = zoneQuizMask, eroded = zoneQuizEroded;
+const m = mask.getContext('2d'), e = eroded.getContext('2d'), out = cv.getContext('2d');
+for (const [ctx, width, height] of [[m,mw,mh],[e,mw,mh],[out,w,h]]) {
+ctx.setTransform(1,0,0,1,0,0); ctx.globalAlpha = 1;
+ctx.globalCompositeOperation = 'source-over'; ctx.clearRect(0,0,width,height);
+}
+const {x,y,k} = state.transform;
+// Fill all parts of the selected class as one shape; use the same land and lake paths as the map.
+m.save(); m.setTransform(k*ratio,0,0,k*ratio,x*ratio+pad,y*ratio+pad);
+m.clip(zoneQuizLandPath); m.fillStyle = '#111111'; m.fill(path);
+m.globalCompositeOperation = 'destination-out'; m.fill(zoneQuizLakePath); m.restore();
+// Inner outline = visible region minus its eroded mask. Internal polygon seams vanish,
+// ocean and polar clipping artifacts cannot become outlines, and padding avoids viewport-edge lines.
+e.drawImage(mask,0,0); e.globalCompositeOperation = 'destination-in';
+const r = Math.max(1, Math.round(1.5 * ratio));
+for (const [dx,dy] of [[-r,0],[r,0],[0,-r],[0,r]]) e.drawImage(mask,dx,dy);
+e.globalCompositeOperation = 'source-over';
+out.drawImage(mask,-pad,-pad);
+out.globalCompositeOperation = 'destination-out'; out.drawImage(eroded,-pad,-pad);
+if (st.qRevealed) {
+m.globalCompositeOperation = 'source-in'; m.fillStyle = item.color; m.fillRect(0,0,mw,mh);
+m.globalCompositeOperation = 'source-over';
+out.globalCompositeOperation = 'destination-over'; out.globalAlpha = .88; out.drawImage(mask,-pad,-pad);
+}
+out.globalAlpha = 1; out.globalCompositeOperation = 'source-over';
+cv.classList.remove('hidden');
 }
 function applyZoneQuizMap(q) {
 st.quizMapOn = true;
-document.getElementById('app')?.classList.add('quiz-map-mode');
-try {
+$('app').classList.add('quiz-map-mode');
 svgBase.select('.climate').classed('off', true);
 svgBase.select('.agriculture').classed('off', true);
 svgLines.select('.rivers').classed('off', true);
@@ -4827,36 +4876,9 @@ svgLines.select('.fills').style('display', 'none');
 svgLines.select('.fills-above').style('display', 'none');
 svgPins.style('display', 'none');
 [cBelow, cAbove, cTop].forEach(c => { if (c) c.style.display = 'none'; });
-const guides = document.getElementById('svg-guides');
-if (guides) guides.style.display = 'none';
+const guides = $('svg-guides'); if (guides) guides.style.display = 'none';
 svgBase.selectAll('path.country').classed('quiz-rank', false).style('fill', null);
-const matches = (q.kind === 'climate' ? climateDrawPaths : agricultureDrawPaths).filter(f => String(f.code) === String(q.code));
-const layer = svgBase.select('.zone-quiz');
-layer.classed('off', false);
-layer.selectAll('*').remove();
-layer.selectAll('path.zone-halo').data(matches).join('path')
-.attr('class', 'zone-halo')
-.attr('d', d => d._d)
-.attr('fill', 'none')
-.attr('stroke', '#ffffff')
-.attr('stroke-width', 4.6)
-.attr('stroke-linejoin', 'round')
-.attr('stroke-linecap', 'round')
-.attr('vector-effect', 'non-scaling-stroke');
-layer.selectAll('path.zone-outline').data(matches).join('path')
-.attr('class', 'zone-outline')
-.attr('d', d => d._d)
-.attr('fill', 'none')
-.attr('stroke', '#111111')
-.attr('stroke-width', 2.2)
-.attr('stroke-linejoin', 'round')
-.attr('stroke-linecap', 'round')
-.attr('vector-effect', 'non-scaling-stroke');
-return matches;
-} catch (e) {
-console.warn('applyZoneQuizMap', e);
-return [];
-}
+renderZoneQuizOverlay();
 }
 function startZoneQuiz(kind, reviewOnly) {
 const pool = zoneQuizCandidates(kind, !!reviewOnly);
@@ -4868,7 +4890,8 @@ for (let i = pool.length - 1; i > 0; i--) {
 const j = Math.floor(Math.random() * (i + 1));
 [pool[i], pool[j]] = [pool[j], pool[i]];
 }
-st.zoneQuiz = { kind, pool, idx: -1, revealed: false };
+st.qMode = kind;
+st.zoneQuiz = { kind, pool, idx: -1 };
 hideMemoQuizHome();
 for (const id of ['quiz-home','pq-home','mq-home','quiz-review-list-view','quiz-play']) $(id)?.classList.add('hidden');
 $('quiz-panel')?.classList.add('hidden');
@@ -4919,8 +4942,9 @@ $('app')?.classList.remove('panel-open');
 }
 function revealZoneQuiz() {
 const q = st.zoneQuiz && st.zoneQuiz.pool[st.zoneQuiz.idx];
-if (!q) return;
+if (!q || st.qRevealed) return;
 st.qRevealed = true;
+renderZoneQuizOverlay();
 const fa = $('quiz-float-answer');
 if (fa) { fa.textContent = `正解: ${zoneQuizName(q)}`; fa.classList.remove('hidden'); }
 $('btn-quiz-reveal-float')?.classList.add('hidden');
@@ -4928,7 +4952,7 @@ $('quiz-float-result')?.classList.remove('hidden');
 }
 function markZoneQuiz(ok) {
 const key = st.qKey;
-if (!key || st.qMarked) return;
+if (!st.zoneQuiz || !key || !st.qRevealed || st.qMarked) return;
 st.qMarked = true;
 if (!ok) {
 recordQuizMiss(key);
@@ -4937,9 +4961,7 @@ if (!(state.quizReview || []).includes(key)) state.quizReview = [...(state.quizR
 state.quizReview = (state.quizReview || []).filter(k => k !== key);
 }
 save();
-$('quiz-float-result')?.classList.add('hidden');
-$('btn-quiz-next-float')?.classList.remove('hidden');
-updateZoneQuizCount();
+nextZoneQuiz();
 }
 function openQuizPanel() {
 st.zoneQuiz = null;
@@ -4958,7 +4980,6 @@ updateUI();
 const n = quizCandidates(false).length;
 const nr = quizCandidates(true).length;
 $('quiz-stats-count').textContent = `出題可能: ${n} 問 ／ 要復習: ${nr} 問`;
-updateZoneQuizCount();
 showMemoQuizHome();
 }
 function closeQuizPanel() {
@@ -5487,7 +5508,7 @@ if (blocks.length) out.push({ key: `memo:${mode}:country:${key}`, name: countryN
 return reviewOnly ? out.filter(q => (state.quizReview || []).includes(q.key)) : out;
 }
 function hideMemoQuizHome() {
-for (const id of ['mq-home','quiz-review-menu','quiz-format-select']) $(id).classList.add('hidden');
+for (const id of ['mq-home','cq-home','quiz-review-menu','quiz-format-select']) $(id).classList.add('hidden');
 }
 function resetMemoQuizViews() {
 st.memoQuiz = false; st.mq = null;
@@ -5496,17 +5517,18 @@ for (const id of ['mq-play','quiz-review-list-view']) $(id).classList.add('hidde
 }
 function showMemoQuizHome() {
 const hist = isHistory();
-if (hist && st.qMode === 'table') st.qMode = 'map';
+if (hist && (st.qMode === 'table' || isZoneQuizMode())) st.qMode = 'map';
 $('quiz-format-select').classList.remove('hidden'); $('quiz-review-menu').classList.remove('hidden');
 $('quiz-mode-tabs').querySelectorAll('button').forEach(b => {
- b.classList.toggle('hidden', hist && b.dataset.qmode === 'table');
+ b.classList.toggle('hidden', hist && (b.dataset.qmode === 'table' || isZoneQuizMode(b.dataset.qmode)));
  b.classList.toggle('active', b.dataset.qmode === st.qMode);
 });
-const memo = st.qMode === 'memo';
+const memo = st.qMode === 'memo', zone = !hist && isZoneQuizMode();
 $('mq-home').classList.toggle('hidden', !memo);
-$('quiz-home').classList.toggle('hidden', memo || hist);
+$('cq-home').classList.toggle('hidden', !zone);
+$('quiz-home').classList.toggle('hidden', memo || hist || zone);
 $('pq-home').classList.toggle('hidden', memo || !hist);
-const candidates = memo ? memoQuizCandidates : hist ? pqCandidates : quizCandidates;
+const candidates = zone ? reviewOnly => zoneQuizCandidates(st.qMode, reviewOnly) : memo ? memoQuizCandidates : hist ? pqCandidates : quizCandidates;
 $('quiz-stats-count').textContent = `出題可能: ${candidates(false).length} 問 ／ 要復習: ${candidates(true).length} 問`;
 }
 function renderMemoQuestion(root, q) {
@@ -5622,10 +5644,8 @@ showMemoQuizHome();
 });
 $('btn-quiz-start')?.addEventListener('click', () => startQuiz(false));
 $('btn-quiz-review')?.addEventListener('click', () => startQuiz(true));
-$('btn-cq-climate-start')?.addEventListener('click', () => startZoneQuiz('climate', false));
-$('btn-cq-climate-review')?.addEventListener('click', () => startZoneQuiz('climate', true));
-$('btn-cq-agri-start')?.addEventListener('click', () => startZoneQuiz('agriculture', false));
-$('btn-cq-agri-review')?.addEventListener('click', () => startZoneQuiz('agriculture', true));
+$('btn-cq-start')?.addEventListener('click', () => { if (isZoneQuizMode()) startZoneQuiz(st.qMode, false); });
+$('btn-cq-review')?.addEventListener('click', () => { if (isZoneQuizMode()) startZoneQuiz(st.qMode, true); });
 $('btn-quiz-reveal')?.addEventListener('click', () => st.zoneQuiz ? revealZoneQuiz() : revealQuiz());
 $('btn-quiz-end')?.addEventListener('click', () => st.zoneQuiz ? endZoneQuizToHome() : endQuizToHome());
 $('btn-quiz-ok')?.addEventListener('click', () => st.zoneQuiz ? markZoneQuiz(true) : quizMark(true));

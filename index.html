@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>WORLD NOTES</title>
-  <link rel="stylesheet" href="style.css?v=93" />
+  <link rel="stylesheet" href="style.css?v=97" />
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 </head>
 <body>
@@ -17,6 +17,7 @@
       <svg id="svg-base"></svg>
       <canvas id="canvas-below"></canvas>
       <svg id="svg-lines"></svg>
+      <canvas id="zone-quiz-canvas" class="hidden" aria-hidden="true"></canvas>
       <canvas id="canvas-above"></canvas>
       <svg id="svg-guides"></svg>
       <svg id="svg-pins"></svg>
@@ -552,6 +553,8 @@
           <div class="seg flex1" id="quiz-mode-tabs">
             <button type="button" data-qmode="map">地図形式</button>
             <button type="button" data-qmode="table" class="active">表形式</button>
+            <button type="button" data-qmode="climate">気候区分</button>
+            <button type="button" data-qmode="agriculture">農業区分</button>
             <button type="button" data-qmode="memo">メモ形式</button>
           </div>
           <p id="quiz-stats-count" class="note"></p>
@@ -573,20 +576,12 @@
             <button id="btn-quiz-review" class="chip-btn st-wide" type="button">要復習から出題</button>
             <p class="note">世界統計に登録されているデータから出題します。</p>
           </div>
-          <div class="memo-section">
-            <label>区分クイズ</label>
-            <p id="cq-count" class="note"></p>
-          </div>
+        </div>
+        <div id="cq-home" class="hidden">
           <div class="rk-submit">
-            <div class="qz-buttons">
-              <button id="btn-cq-climate-start" class="primary-btn" type="button">気候区分クイズ</button>
-              <button id="btn-cq-climate-review" class="chip-btn" type="button">気候区分・要復習</button>
-            </div>
-            <div class="qz-buttons">
-              <button id="btn-cq-agri-start" class="primary-btn" type="button">農業区分クイズ</button>
-              <button id="btn-cq-agri-review" class="chip-btn" type="button">農業区分・要復習</button>
-            </div>
-            <p class="note">区分名は伏せ、地図上では該当区域の枠線だけを表示します。他の区分の色は表示しません。</p>
+            <button id="btn-cq-start" class="primary-btn" type="button">クイズを始める</button>
+            <button id="btn-cq-review" class="chip-btn st-wide" type="button">要復習から出題</button>
+            <p class="note">地図上の枠線が示す区分名を答えてください。</p>
           </div>
         </div>
         <div id="mq-home" class="hidden">
@@ -738,6 +733,6 @@
   <div id="stamp-backdrop" class="hidden"></div>
   <div id="stamp-menu" class="hidden" role="listbox" aria-label="スタンプ一覧"></div>
   <script src="firebase-config.js"></script>
-  <script src="app.js?v=96"></script>
+  <script src="app.js?v=97"></script>
 </body>
 </html>
