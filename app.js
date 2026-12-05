@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const W = 1000;
-const BUILD = '2026-12-05-v93';
+const BUILD = '2026-12-05-v94';
 const KEY = 'world-notes-v4';
 const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
 const TAP_DIST = 8;
@@ -1052,12 +1052,13 @@ bw.append('g').attr('class', 'land')
 .selectAll('path').data(feats).join('path')
 .attr('class', 'country').attr('d', d => d._d);
 bw.append('g').attr('class', 'climate' + (state.showClimate ? '' : ' off'))
+.attr('clip-path','url(#agriculture-land-clip)')
 .selectAll('path').data(climateFeats).join('path')
 .attr('class', 'climate-zone')
 .attr('d', d => d._d)
 .attr('fill', d => d.color)
 .attr('stroke', 'none');
-// Use the same projected land paths as the basemap, so no agriculture color can spill over the coastline.
+// Clip both classification layers to the same projected land paths as the basemap.
 const agClip = defs.append('clipPath').attr('id','agriculture-land-clip').attr('clipPathUnits','userSpaceOnUse');
 agClip.selectAll('path').data(feats).join('path').attr('d',f=>f._d);
 bw.append('g').attr('class','agriculture'+(state.showAgriculture?'':' off'))
@@ -6971,12 +6972,12 @@ bind();
 updateUI();
 try {
 const base = 'https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/';
-const climateUrl = 'https://cdn.jsdelivr.net/gh/circleofconfusion/climate-map@master/topojson/1976-2000.geojson';
+const climateUrl = 'climate.geojson?v=94';
 const [countries, rivers, lakes, climate, agriculture] = await Promise.all([
 loadGeoCached(base + 'ne_50m_admin_0_countries.geojson', 'ne50-countries-v1'),
 loadGeoCached(base + 'ne_50m_rivers_lake_centerlines.geojson', 'ne50-rivers-v1'),
 loadGeoCached(base + 'ne_50m_lakes.geojson', 'ne50-lakes-v1').catch(() => null),
-loadGeoCached(climateUrl, 'koppen-1976-2000-v1').catch(err => { console.warn('climate load failed', err); return null; }),
+d3.json(climateUrl).catch(err => { console.warn('climate load failed', err); return null; }),
 d3.json('agriculture.geojson?v=93').catch(err=>{console.warn('agriculture load failed',err);return null;})
 ]);
 prepareData(countries, rivers, lakes, climate, agriculture);
