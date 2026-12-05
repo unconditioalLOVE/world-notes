@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const W = 1000;
-const BUILD = '2026-12-05-v92';
+const BUILD = '2026-12-05-v93';
 const KEY = 'world-notes-v4';
 const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
 const TAP_DIST = 8;
@@ -6977,7 +6977,7 @@ loadGeoCached(base + 'ne_50m_admin_0_countries.geojson', 'ne50-countries-v1'),
 loadGeoCached(base + 'ne_50m_rivers_lake_centerlines.geojson', 'ne50-rivers-v1'),
 loadGeoCached(base + 'ne_50m_lakes.geojson', 'ne50-lakes-v1').catch(() => null),
 loadGeoCached(climateUrl, 'koppen-1976-2000-v1').catch(err => { console.warn('climate load failed', err); return null; }),
-d3.json('agriculture.geojson?v=92').catch(err=>{console.warn('agriculture load failed',err);return null;})
+d3.json('agriculture.geojson?v=93').catch(err=>{console.warn('agriculture load failed',err);return null;})
 ]);
 prepareData(countries, rivers, lakes, climate, agriculture);
 } catch (err) {
