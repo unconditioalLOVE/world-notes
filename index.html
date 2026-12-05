@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>WORLD NOTES</title>
-  <link rel="stylesheet" href="style.css?v=97" />
+  <link rel="stylesheet" href="style.css?v=100" />
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 </head>
 <body>
@@ -15,6 +15,8 @@
     <!-- 重なり順（下→上）：陸地+塗り → 落書き(国境の下) → 国境・河川 → 落書き/スタンプ/文字(国境の上) → ガイド線 → ピン → 工業スタンプ -->
     <div id="map-container">
       <svg id="svg-base"></svg>
+      <canvas id="zone-motion-canvas" width="1" height="1" aria-hidden="true"></canvas>
+      <svg id="svg-lakes" aria-hidden="true"></svg>
       <canvas id="canvas-below"></canvas>
       <svg id="svg-lines"></svg>
       <canvas id="zone-quiz-canvas" class="hidden" aria-hidden="true"></canvas>
@@ -733,6 +735,6 @@
   <div id="stamp-backdrop" class="hidden"></div>
   <div id="stamp-menu" class="hidden" role="listbox" aria-label="スタンプ一覧"></div>
   <script src="firebase-config.js"></script>
-  <script src="app.js?v=97"></script>
+  <script src="app.js?v=100"></script>
 </body>
 </html>
