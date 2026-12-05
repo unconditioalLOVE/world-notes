@@ -1832,9 +1832,7 @@ body.wn-work-theme #work-layer-badge #active-layer-name { color:#fff; }
 #quiz-format-select #quiz-mode-tabs button { min-width:0; padding:8px 1px; font-size:clamp(10px, 3vw, 12.5px); white-space:nowrap; }
 #zone-quiz-canvas { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
 
-/* v100: classification movement cache, between land and the unchanged lake paths. */
-#svg-lakes { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
-#zone-motion-canvas { position:absolute; left:0; top:0; display:none; pointer-events:none; transform-origin:0 0; }
-#zone-motion-canvas.active { display:block; }
-#svg-base.zone-motion-active .climate, #svg-base.zone-motion-active .agriculture { display:none; }
-#app.quiz-map-mode #zone-motion-canvas { display:none !important; }
+/* World-coordinate motion preview; exact vector paths remain the default. */
+.zone-raster-image { visibility:hidden; pointer-events:none; }
+.zone-raster-preview > .zone-vector { display:none; }
+.zone-raster-preview > .zone-raster-image { visibility:visible; }

@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const W = 1000;
-const BUILD = '2026-12-05-v100';
+const BUILD = '2026-12-05-v101';
 const KEY = 'world-notes-v4';
 const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
 const TAP_DIST = 8;
@@ -460,8 +460,6 @@ showClimate: false, showAgriculture: false
 const $ = id => document.getElementById(id);
 const container = $('map-container');
 const svgBase = d3.select('#svg-base');
-const svgLakes = d3.select('#svg-lakes');
-const zoneMotionCanvas = $('zone-motion-canvas');
 const svgLines = d3.select('#svg-lines');
 const svgGuides = d3.select('#svg-guides');
 const svgPins = d3.select('#svg-pins');
@@ -676,7 +674,6 @@ invalidateStrokeCache();
 if (!dataReady) return;
 applyGuides();
 svgLines.select('.rivers').classed('off', !state.showRivers);
-stopZoneMotion(true);
 svgBase.select('.climate').classed('off', !state.showClimate);
 svgBase.select('.agriculture').classed('off', !state.showAgriculture);
 updateAgricultureLegend();
@@ -845,7 +842,6 @@ ensureOrder();
 if (!layerSelectable(activeLayer())) state.activeLayerId = state.layers.find(layerSelectable)?.id || null;
 }
 function size() {
-stopZoneMotion(true);
 const r = container.getBoundingClientRect();
 sw = r.width; sh = r.height;
 dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -866,7 +862,7 @@ c.style.width = `${dw}px`; c.style.height = `${dh}px`;
 [offA,offB,scBelow,scAbove,scTop].forEach(c=>{c.width=c.height=1;});
 [xBelow, xAbove, xTop].forEach(c => { c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'medium'; });
 renderedTf = null;
-d3.selectAll('#svg-base, #svg-lakes, #svg-lines, #svg-guides, #svg-pins, #svg-marks').attr('width', sw).attr('height', sh);
+d3.selectAll('#svg-base, #svg-lines, #svg-guides, #svg-pins, #svg-marks').attr('width', sw).attr('height', sh);
 }
 function dockSpace() { return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dock-h')) || 90; }
 function fitView() {
@@ -895,8 +891,8 @@ t.k = nk;
 }
 let rafId = 0, motionTimer = 0, renderedTf = null, motionPreview = false, lastFullAt = 0;
 const motionCanvases = [cBelow, cAbove, cTop];
-function clearMotion() {
-stopZoneMotion();
+function clearMotion(keepZone = false) {
+if (!keepZone) setZoneRasterPreview(false);
 if (rafId) cancelAnimationFrame(rafId);
 rafId = 0;
 clearTimeout(motionTimer); motionTimer = 0;
@@ -927,11 +923,12 @@ const missing = right > left && bottom > top &&
   (dx-drawPad*r-left > 8 || dy-drawPad*r-top > 8 || right-(dx+(sw+drawPad)*r) > 8 || bottom-(dy+(sh+drawPad)*r) > 8);
 // Avoid rebuilding the whole view on every small drag. Zooming out reveals
 // additional territory sooner, so refresh that case more promptly.
-if (missing && performance.now()-lastFullAt > (r < .98 ? 65 : 125)) { applyTf(); return; }
+if (missing && state.layers.some(l => layerEffectivelyVisible(l) && (l.strokes.length || l.stamps.length || l.texts.length)) && performance.now()-lastFullAt > (r < .98 ? 65 : 125)) {
+applyTf(true); return;
+}
 const t = `translate(${x},${y}) scale(${k})`;
-previewZoneMotion();
+setZoneRasterPreview(true);
 svgBase.select('.world').attr('transform',t);
-svgLakes.select('.world').attr('transform',t);
 svgLines.select('.world').attr('transform',t);
 svgGuides.select('.world').attr('transform',t);
 applyPatScale(false);
@@ -949,15 +946,15 @@ lastPs = ps;
 svgBase.selectAll('pattern').attr('patternTransform', `scale(${ps})`);
 svgLines.selectAll('pattern').attr('patternTransform', `scale(${ps})`);
 }
-function applyTf() {
-clearMotion();
+function applyTf(duringMotion = false) {
+clearMotion(duringMotion);
+if (duringMotion) setZoneRasterPreview(true);
 clampTf();
 clipCache = null;
 invalidateStrokeCache();
 const { x, y, k } = state.transform;
 const t = `translate(${x},${y}) scale(${k})`;
 svgBase.select('.world').attr('transform', t);
-svgLakes.select('.world').attr('transform', t);
 svgLines.select('.world').attr('transform', t);
 svgGuides.select('.world').attr('transform', t);
 applyPatScale(false);
@@ -969,6 +966,10 @@ if (st.zoneQuiz && st.quizMapOn) renderZoneQuizOverlay();
 else redraw();
 if (state.edit && state.tool === 'draw') updateSizePreview();
 renderedTf = { ...state.transform }; lastFullAt = performance.now();
+if (duringMotion) {
+// A rebase must still settle back to exact vectors even if no more input arrives.
+motionPreview = true; motionTimer = setTimeout(flushMotion, 100);
+} else queueZoneRaster();
 }
 const isTW = p => /^taiwan$/i.test(String(p.ADMIN || p.NAME || p.NAME_EN || '')) || p.ADM0_A3 === 'TWN' || p.ISO_A3 === 'TWN';
 const isCN = p => p.ADM0_A3 === 'CHN' || /^china$/i.test(String(p.ADMIN || p.NAME || ''));
@@ -1097,65 +1098,80 @@ agricultureFeats.push({ code, label: AGRICULTURE_LABELS[code-1], _d: f._d, _b: f
 climateDrawPaths = batchZonePaths(climateFeats);
 agricultureDrawPaths = batchZonePaths(agricultureFeats);
 }
-// Temporary raster preview for ordinary classifications. Keep the original SVG
-// geometry, paint order, colors and opacity for all settled frames.
-let zoneMotionCache = null, zoneMotionLand = null;
-const zoneMotionPaths = new Map();
-function stopZoneMotion(release = false) {
-zoneMotionCanvas.classList.remove('active');
-svgBase.classed('zone-motion-active', false);
-zoneMotionCanvas.style.transform = '';
-if (release) { zoneMotionCache = null; zoneMotionCanvas.width = zoneMotionCanvas.height = 1; }
-}
-function zoneMotionKind() {
-if (!dataReady || st.quizMapOn || $('app').classList.contains('quiz-map-mode')) return null;
+// A world-coordinate raster of the existing SVG paint. Build once, outside gestures.
+// The image and vector paths share the very same parent transform, so they cannot drift.
+// Exact original SVG is always used for settled frames and as a failure fallback.
+const ZONE_RASTER_SIZE = 2048;
+let zoneRaster = null, zoneRasterIdle = null;
+function zoneRasterKind() {
+if (!dataReady || st.quizMapOn) return null;
 const kind = state.showAgriculture ? 'agriculture' : state.showClimate ? 'climate' : null;
-return kind && !svgBase.select('.'+kind).classed('off') ? kind : null;
+if (!kind) return null;
+const root = svgBase.select('.'+kind).node();
+return root && !root.classList.contains('off') ? kind : null;
 }
-function previewZoneMotion() {
-const kind = zoneMotionKind();
-if (!kind || !sw || !sh) { stopZoneMotion(); return; }
-const {x,y,k} = state.transform;
-try {
-let c = zoneMotionCache;
-let r = c ? k/c.k : 1, dx = c ? x-c.x*r : 0, dy = c ? y-c.y*r : 0;
-// Never expose an unpainted part of the map; rebuild when the cached rectangle
-// no longer covers the visible world or the zoom ratio becomes too large.
-const left = Math.max(0,x), right = Math.min(sw,x+W*k);
-const top = Math.max(0,y), bottom = Math.min(sh,y+W*k);
-const outside = c && right>left && bottom>top &&
- (dx-c.pad*r>left+.01 || dy-c.pad*r>top+.01 || dx+(sw+c.pad)*r<right-.01 || dy+(sh+c.pad)*r<bottom-.01);
-if (!c || c.kind!==kind || c.sw!==sw || c.sh!==sh || c.dpr!==dpr || outside || r<.75 || r>1.5) {
-const pad = Math.min(180,drawPad), dw=sw+2*pad, dh=sh+2*pad;
-const ratio = Math.min(dpr,Math.sqrt(6000000/(dw*dh)));
-const cv = zoneMotionCanvas;
-const w=Math.max(1,Math.round(dw*ratio)), h=Math.max(1,Math.round(dh*ratio));
-if (cv.width!==w || cv.height!==h) { cv.width=w; cv.height=h; }
-cv.style.left=cv.style.top=`${-pad}px`; cv.style.width=`${dw}px`; cv.style.height=`${dh}px`;
-const ctx=cv.getContext('2d');
-if (!ctx) throw new Error('classification preview canvas unavailable');
-if (!zoneMotionLand) zoneMotionLand=new Path2D(feats.map(f=>f._d).join(' '));
-if (!zoneMotionPaths.has(kind)) zoneMotionPaths.set(kind,(kind==='climate'?climateDrawPaths:agricultureDrawPaths).map(f=>({color:f.color,path:new Path2D(f._d)})));
-ctx.setTransform(1,0,0,1,0,0); ctx.globalAlpha=1; ctx.clearRect(0,0,w,h);
-const rx=w/dw, ry=h/dh;
-ctx.save();
-try {
-ctx.setTransform(k*rx,0,0,k*ry,(x+pad)*rx,(y+pad)*ry);
-ctx.clip(zoneMotionLand); ctx.globalAlpha=.88;
-for(const item of zoneMotionPaths.get(kind)){ctx.fillStyle=item.color;ctx.fill(item.path);}
-} finally {ctx.restore();}
-c=zoneMotionCache={kind,x,y,k,pad,sw,sh,dpr}; r=1; dx=dy=0;
+function setZoneRasterPreview(on) {
+const c = zoneRaster;
+if (!c || !c.root) return;
+// At very high magnification use exact vector paths, rather than a blurry bitmap.
+const use = !!(on && c.ready && c.kind === zoneRasterKind() && state.transform.k * dpr <= 2.5 * ZONE_RASTER_SIZE / W);
+if (c.active !== use) { c.root.classList.toggle('zone-raster-preview',use); c.active = use; }
 }
-zoneMotionCanvas.style.transform=`matrix(${r},0,0,${r},${dx+(1-r)*c.pad},${dy+(1-r)*c.pad})`;
-zoneMotionCanvas.classList.add('active');
-svgBase.classed('zone-motion-active',true);
-} catch(e) { stopZoneMotion(true); } // exact SVG remains available if canvas fails
+function dropZoneRaster() {
+const c=zoneRaster; zoneRaster=null;
+if (!c) return;
+c.root.classList.remove('zone-raster-preview');
+if (c.image) c.image.remove();
+}
+function queueZoneRaster() {
+const kind=zoneRasterKind();
+if (zoneRaster && kind && zoneRaster.kind!==kind) dropZoneRaster();
+if (!kind) { setZoneRasterPreview(false); return; }
+if (zoneRaster || zoneRasterIdle!==null) return;
+const run=()=>{
+zoneRasterIdle=null;
+if (rafId || motionTimer || motionPreview || cur || lasso) return;
+const current=zoneRasterKind(); if (!current || zoneRaster) return;
+void makeZoneRaster(current);
+};
+zoneRasterIdle = typeof requestIdleCallback==='function' ? requestIdleCallback(run,{timeout:1200}) : setTimeout(run,160);
+}
+function zoneRasterLoad(url) {
+return new Promise((resolve,reject)=>{ const img=new Image(); img.onload=()=>resolve(img); img.onerror=reject; img.src=url; });
+}
+async function makeZoneRaster(kind) {
+const root=svgBase.select('.'+kind).node();
+if (!root) return;
+const c=zoneRaster={kind,root,ready:false,active:false,image:null};
+let cv;
+try {
+const clip=svgBase.select('#agriculture-land-clip').node();
+const paths=(kind==='climate'?climateDrawPaths:agricultureDrawPaths);
+// Render the same SVG clip path (union of land shapes), fill opacity, and paint order.
+const markup=`<svg xmlns="http://www.w3.org/2000/svg" width="${ZONE_RASTER_SIZE}" height="${ZONE_RASTER_SIZE}" viewBox="0 0 ${W} ${W}"><defs>${new XMLSerializer().serializeToString(clip)}</defs><g clip-path="url(#agriculture-land-clip)">${paths.map(f=>`<path d="${f._d}" fill="${f.color}" fill-opacity=".88" stroke="none"/>`).join('')}</g></svg>`;
+const src=await zoneRasterLoad('data:image/svg+xml;charset=utf-8,'+encodeURIComponent(markup));
+if (zoneRaster!==c) return;
+// Do not perform the canvas work while a gesture is being rendered.
+if (rafId || motionTimer || motionPreview || cur || lasso) { dropZoneRaster(); return; }
+cv=document.createElement('canvas'); cv.width=cv.height=ZONE_RASTER_SIZE;
+const ctx=cv.getContext('2d'); if (!ctx) throw new Error('no raster context');
+ctx.drawImage(src,0,0,ZONE_RASTER_SIZE,ZONE_RASTER_SIZE);
+const png=cv.toDataURL('image/png'); cv.width=cv.height=1; cv=null;
+if (zoneRaster!==c) return;
+const image=document.createElementNS('http://www.w3.org/2000/svg','image');
+c.image=image; image.setAttribute('class','zone-raster-image');
+image.setAttribute('x','0'); image.setAttribute('y','0'); image.setAttribute('width',String(W)); image.setAttribute('height',String(W));
+image.setAttribute('preserveAspectRatio','none');
+image.addEventListener('load',()=>{ if(zoneRaster===c) c.ready=true; },{once:true});
+image.addEventListener('error',()=>{ if(zoneRaster===c) { c.ready=false; image.remove(); } },{once:true});
+root.appendChild(image); image.setAttribute('href',png);
+image.setAttributeNS('http://www.w3.org/1999/xlink','xlink:href',png);
+} catch (e) { if(zoneRaster===c) { c.ready=false; if(c.image)c.image.remove(); } }
+finally { if(cv)cv.width=cv.height=1; }
 }
 function buildMap() {
-stopZoneMotion(true);
-zoneMotionLand = null; zoneMotionPaths.clear();
+dropZoneRaster();
 svgBase.selectAll('*').remove();
-svgLakes.selectAll('*').remove();
 const defs = svgBase.append('defs');
 defs.append('g').attr('id', 'pats');
 defs.append('g').attr('id', 'clips');
@@ -1164,7 +1180,7 @@ bw.append('g').attr('class', 'land')
 .selectAll('path').data(feats).join('path')
 .attr('class', 'country').attr('d', d => d._d);
 bw.append('g').attr('class', 'climate' + (state.showClimate ? '' : ' off'))
-.attr('clip-path','url(#agriculture-land-clip)')
+.append('g').attr('class','zone-vector').attr('clip-path','url(#agriculture-land-clip)')
 .selectAll('path').data(climateDrawPaths).join('path')
 .attr('class', 'climate-zone')
 .attr('d', d => d._d)
@@ -1174,11 +1190,11 @@ bw.append('g').attr('class', 'climate' + (state.showClimate ? '' : ' off'))
 const agClip = defs.append('clipPath').attr('id','agriculture-land-clip').attr('clipPathUnits','userSpaceOnUse');
 agClip.selectAll('path').data(feats).join('path').attr('d',f=>f._d);
 bw.append('g').attr('class','agriculture'+(state.showAgriculture?'':' off'))
-.attr('clip-path','url(#agriculture-land-clip)')
+.append('g').attr('class','zone-vector').attr('clip-path','url(#agriculture-land-clip)')
 .selectAll('path').data(agricultureDrawPaths).join('path').attr('class','agriculture-zone')
 .attr('d',f=>f._d).attr('fill',f=>f.color).attr('stroke','none');
 zoneQuizLandPath = null; zoneQuizLakePath = null; zoneQuizPathCache.clear();
-svgLakes.append('g').attr('class','world').append('g').attr('class', 'lakes')
+bw.append('g').attr('class', 'lakes')
 .selectAll('path').data(lakeFeats).join('path')
 .attr('class', 'lake').attr('d', d => d._d);
 svgLines.selectAll('*').remove();
@@ -1239,6 +1255,7 @@ svgPins.append('g').attr('class', 'pins');
 }
 const CL_OPEN = 'wn-climate-legend-open';
 function updateClimateLegend() {
+queueZoneRaster();
 const el = $('climate-legend');
 if (!el) return;
 el.classList.toggle('hidden', !state.showClimate);
@@ -4992,9 +5009,9 @@ out.globalAlpha = 1; out.globalCompositeOperation = 'source-over';
 cv.classList.remove('hidden');
 }
 function applyZoneQuizMap(q) {
+setZoneRasterPreview(false);
 st.quizMapOn = true;
 $('app').classList.add('quiz-map-mode');
-stopZoneMotion(true);
 svgBase.select('.climate').classed('off', true);
 svgBase.select('.agriculture').classed('off', true);
 svgLines.select('.rivers').classed('off', true);
@@ -5301,10 +5318,10 @@ const top3 = [...(ranks || [])].filter(r => r && r.countryKey)
 return { has, colorOf, top3 };
 }
 function applyQuizMapMode(ranks, field, markLimit = 5) {
+setZoneRasterPreview(false);
 st.quizMapOn = true;
 document.getElementById('app')?.classList.add('quiz-map-mode');
 try {
-stopZoneMotion(true);
 svgBase.select('.climate').classed('off', true);
 svgBase.select('.agriculture').classed('off', true);
 svgLines.select('.rivers').classed('off', true);
@@ -5392,10 +5409,10 @@ const guides = document.getElementById('svg-guides');
 if (guides) guides.style.display = '';
 svgLines.select('.fills').style('display', null);
 svgLines.select('.fills-above').style('display', null);
-stopZoneMotion(true);
 svgBase.select('.climate').classed('off', !state.showClimate);
 svgBase.select('.agriculture').classed('off', !state.showAgriculture);
 clearZoneQuizOverlay();
+queueZoneRaster();
 updateAgricultureLegend();
 svgLines.select('.rivers').classed('off', !state.showRivers);
 svgBase.selectAll('path.country')
@@ -5991,7 +6008,6 @@ svgLines.select('.rivers').classed('off', !state.showRivers);
 } else if (sid === 'climate') {
 state.showClimate = !state.showClimate;
 if (state.showClimate) state.showAgriculture = false;
-stopZoneMotion(true);
 svgBase.select('.climate').classed('off', !state.showClimate);
 svgBase.select('.agriculture').classed('off', !state.showAgriculture);
 updateAgricultureLegend(); updateClimateLegend();
@@ -5999,7 +6015,6 @@ updateAgricultureLegend(); updateClimateLegend();
 if (!agricultureFeats.length && dataReady) { showToast('農業区分データを読み込めませんでした'); return; }
 state.showAgriculture = !state.showAgriculture;
 if (state.showAgriculture) state.showClimate = false;
-stopZoneMotion(true);
 svgBase.select('.climate').classed('off', !state.showClimate);
 svgBase.select('.agriculture').classed('off', !state.showAgriculture);
 updateAgricultureLegend(); updateClimateLegend();
