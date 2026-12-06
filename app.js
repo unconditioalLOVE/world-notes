@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const W = 1000;
-const BUILD = '2026-12-05-v104';
+const BUILD = '2026-12-07-v105';
 const KEY = 'world-notes-v4';
 const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
 const TAP_DIST = 8;
@@ -2928,7 +2928,10 @@ const CV_SNAP = 6;
 const CV_MIN_W = 120;
 const CV_MAX_ITEMS = 20;
 const CV_MAX_ROWS = 60;
-const CV_TYPES = { memo: 'メモ', pie: '円グラフ', bar: '棒グラフ', trend: '推移グラフ' };
+const CV_TYPES = { memo: 'メモ', pie: '円グラフ', bar: '棒グラフ', trend: '推移グラフ', trade: '輸出・輸入表' };
+const CV_TRADE_ROWS = 20;
+const CV_TRADE_MAX_H = 6000;
+const blankTradeRow = () => ({ exports: '', imports: '' });
 const CV_STYLES = [{ id: 'solid', name: '塗り' }, ...PATTERNS.map(p => ({ id: p.id, name: p.name }))];
 const CV_LOOKS = [
 ['#1a1a1a', 'solid'], ['#8a8a8a', 'solid'], ['#1a1a1a', 'diag'], ['#c2c2c2', 'solid'], ['#1a1a1a', 'dots'],
@@ -2963,6 +2966,9 @@ if (b.type === 'memo') {
 delete o.title;
 o.text = typeof b.text === 'string' ? b.text : '';
 o.h = isFinite(b.h) ? clamp(b.h, 0, 20000) : 0;
+} else if (b.type === 'trade') {
+o.h = isFinite(b.h) ? clamp(b.h, 0, CV_TRADE_MAX_H) : 100;
+o.rows = (Array.isArray(b.rows) ? b.rows : []).slice(0, CV_TRADE_ROWS).map(r => ({ exports: cvStr(r?.exports, 60), imports: cvStr(r?.imports, 60) }));
 } else if (b.type === 'trend') {
 o.unit = cvStr(b.unit, 16);
 o.zero = b.zero !== false;
@@ -3103,8 +3109,43 @@ svgText(x + w, cy + 4, val, 'cv-val', 'end');
 }
 const pieSide = w => w >= 250;
 const barCols = w => (w >= 250 ? 2 : 1);
+function cvTradeLines(value, width) {
+const lines = []; let line = '';
+for (const ch of Array.from(value.trim())) {
+if (line && textW(line + ch, 12) > width) { lines.push(line); line = ''; }
+line += ch;
+}
+lines.push(line); return lines;
+}
+function cvTradeLayout(b, w) {
+const cellW = (w - 12) / 2;
+return (b.rows.length ? b.rows : [blankTradeRow()]).map(r => {
+const left = cvTradeLines(r.exports, cellW - 12), right = cvTradeLines(r.imports, cellW - 12);
+return { left, right, height: Math.max(26, Math.max(left.length, right.length) * 15 + 10) };
+});
+}
+function drawTrade(b, w) {
+const rows = cvTradeLayout(b, w), top = titleH(b) + 4, bottom = top + 28 + rows.reduce((a,r) => a + r.height, 0);
+const mid = w / 2, colW = mid - 6, size = w < 160 ? 10 : 12;
+let out = `<rect x="6" y="${top}" width="${fx(w - 12)}" height="28" class="cv-trade-head-bg"/>`;
+out += `<rect x="6" y="${top}" width="${fx(w - 12)}" height="${bottom - top}" class="cv-trade-border"/>`;
+out += `<path d="M${fx(mid)} ${top}V${bottom}" class="cv-trade-border"/>`;
+for (const [i, label] of ['主な輸出品', '主な輸入品'].entries()) {
+out += `<text x="${fx(6 + colW * (i + 0.5))}" y="${top + 18}" text-anchor="middle" class="cv-trade-heading" style="font-size:${size}px">${label}</text>`;
+}
+let y = top + 28;
+for (const row of rows) {
+out += `<path d="M6 ${y}H${fx(w - 6)}" class="cv-trade-border"/>`;
+for (const [i, lines] of [row.left, row.right].entries()) {
+lines.forEach((line, j) => { out += svgText(12 + i * colW, y + 16 + j * 15, line, 'cv-trade-text'); });
+}
+y += row.height;
+}
+return out;
+}
 function cvMinH(b) {
 const th = titleH(b);
+if (b.type === 'trade') return th + 38 + cvTradeLayout(b, b.w).reduce((a,r) => a + r.height, 0);
 if (b.type === 'trend') return th + 110;
 const n = cvParts(b).items.length;
 if (!n) return th + 60;
@@ -3199,7 +3240,7 @@ return out;
 }
 function chartSVG(b, w, h) {
 const defs = [];
-const body = b.type === 'pie' ? drawPie(b, w, h, defs) : b.type === 'bar' ? drawBar(b, w, h, defs) : drawTrend(b, w, h);
+const body = b.type === 'trade' ? drawTrade(b, w) : b.type === 'pie' ? drawPie(b, w, h, defs) : b.type === 'bar' ? drawBar(b, w, h, defs) : drawTrend(b, w, h);
 const title = b.title.trim() ? svgText(6, 15, fitText(b.title.trim(), w - 12, 13, 700), 'cv-title') : '';
 const empty = body === null ? svgText(w / 2, titleH(b) + (h - titleH(b)) / 2 + 4, `${CV_TYPES[b.type]}（データ未入力）`, 'cv-empty', 'middle') : '';
 const label = (b.title.trim() || CV_TYPES[b.type]);
@@ -3313,8 +3354,9 @@ const e = cvEntry(true);
 if (!e) return;
 renderCanvas();
 const y = cvBottom();
-const raw = { type, title: '', x: 0, y: y ? Math.ceil(y + CV_GAP) : 0, w: CV_W, h: { memo: 36, pie: 170, bar: 100, trend: 190 }[type] };
-if (type === 'trend') raw.rows = [{ x: '', y: null }, { x: '', y: null }, { x: '', y: null }];
+const raw = { type, title: '', x: 0, y: y ? Math.ceil(y + CV_GAP) : 0, w: CV_W, h: { memo: 36, pie: 170, bar: 100, trend: 190, trade: 116 }[type] };
+if (type === 'trade') raw.rows = Array.from({length: 3}, blankTradeRow);
+else if (type === 'trend') raw.rows = [{ x: '', y: null }, { x: '', y: null }, { x: '', y: null }];
 else if (type !== 'memo') raw.items = [blankItem(0), blankItem(1)];
 const b = cleanBlock(raw);
 (e.blocks = e.blocks || []).push(b);
@@ -3410,8 +3452,9 @@ w = clamp(o.w + dx, CV_MIN_W, CV_W - o.x);
 if (cvs.snap) w = clamp(w + cvSnapTo([o.x + w], d.t.xs), CV_MIN_W, CV_W - o.x);
 if (!isMemo) {
 const min = cvMinH({ ...d.b, w });
-h = clamp(o.h + dy, min, 1200);
-if (cvs.snap) h = clamp(h + cvSnapTo([o.y + h], d.t.ys), min, 1200);
+const maxH = d.b.type === 'trade' ? CV_TRADE_MAX_H : 1200;
+h = clamp(o.h + dy, min, maxH);
+if (cvs.snap) h = clamp(h + cvSnapTo([o.y + h], d.t.ys), min, maxH);
 }
 } else {
 x = o.x + dx; y = o.y + dy;
@@ -3514,7 +3557,7 @@ const svg = preview.firstChild;
 svg.removeAttribute('height');
 svg.setAttribute('width', '100%');
 svg.style.maxWidth = (b.w * 1.3) + 'px';
-if (b.type !== 'trend') {
+if (b.type !== 'trend' && b.type !== 'trade') {
 const sum = b.items.reduce((a, it) => a + (it.value || 0), 0), left = Math.round((100 - sum) * 100) / 100;
 total.textContent = left >= 0 ? `入力の合計 ${fmtNum(sum)}% ／ 残り ${fmtNum(left)}%`
 : `合計が ${fmtNum(sum)}% で100%を超えています（グラフは合計に対する比率で表示）`;
@@ -3543,9 +3586,24 @@ const section = (label, ...kids) => h('div', { class: 'memo-section' }, label ? 
 root.append(
 head,
 preview,
-section('タイトル', text(b.title, b.type === 'pie' ? '例：発電方法の割合' : b.type === 'bar' ? '例：輸出品の内訳' : '例：人口の推移', 60, v => { b.title = v; }))
+section('タイトル', text(b.title, b.type === 'pie' ? '例：発電方法の割合' : b.type === 'bar' ? '例：輸出品の内訳' : b.type === 'trade' ? '任意（空欄でも可）' : '例：人口の推移', 60, v => { b.title = v; }))
 );
-if (b.type === 'trend') {
+if (b.type === 'trade') {
+const list = h('div', { class: 'cv-rows' });
+const rows = () => {
+list.replaceChildren();
+b.rows.forEach((r, i) => list.append(h('div', { class: 'cv-row cv-trade-row' },
+text(r.exports, '輸出品名', 60, v => { r.exports = v; }, { 'aria-label': `主な輸出品 ${i + 1}` }),
+text(r.imports, '輸入品名', 60, v => { r.imports = v; }, { 'aria-label': `主な輸入品 ${i + 1}` }),
+delBtn(() => { b.rows.splice(i, 1); rows(); changed(); }))));
+};
+rows();
+const add = h('button', { class: 'chip-btn cv-addrow', type: 'button', onclick: () => {
+if (b.rows.length >= CV_TRADE_ROWS) { showToast(`追加できるのは${CV_TRADE_ROWS}行までです`); return; }
+b.rows.push(blankTradeRow()); rows(); changed();
+} }, '＋ 行を追加');
+root.append(section('品目名のみ入力', h('div', { class: 'cv-row cv-trade-labels' }, h('span', {}, '主な輸出品'), h('span', {}, '主な輸入品')), list, add));
+} else if (b.type === 'trend') {
 const list = h('div', { class: 'cv-rows' });
 const rows = () => {
 list.innerHTML = '';
@@ -8059,7 +8117,7 @@ function rememberColor(kind,v){if(!/^#[0-9a-f]{6}$/i.test(v))return;v=v.toLowerC
 function openColors(anchor,kind,apply){$('recent-popup')?.remove();const pop=h('div',{id:'recent-popup',class:'recent-popup'},h('strong',{},'最近使用した色'),h('button',{type:'button',class:'chip-btn',onclick:()=>pop.remove()},'閉じる'));const grid=h('div',{class:'recent-grid'});const colors=recentColorHistory[kind];if(!colors.length)grid.textContent='色を使用すると表示されます';for(const v of colors){if(!/^#[0-9a-f]{6}$/i.test(v))continue;const b=h('button',{type:'button',title:v,'aria-label':v,onclick:()=>{rememberColor(kind,v);apply(v);pop.remove();}});b.style.background=v;grid.append(b);}pop.append(grid);document.body.append(pop);const rect=anchor.getBoundingClientRect();pop.style.left=Math.max(8,Math.min(rect.left,innerWidth-pop.offsetWidth-8))+'px';pop.style.top=Math.max(8,Math.min(rect.top-pop.offsetHeight-8,innerHeight-pop.offsetHeight-8))+'px';}
 function showHistory(which){const list=state[which];const dlg=$('work-history');const body=$('work-history-list');body.replaceChildren();if(!list.length)body.textContent='履歴はありません';[...list].reverse().forEach((act,i)=>body.append(h('button',{type:'button',class:'global-search-hit',onclick:()=>{if(i>0&&!confirm(`${i+1}件の操作をまとめて${which==='undo'?'取り消し':'やり直し'}ますか？`))return;dlg.close();for(let j=0;j<=i;j++)which==='undo'?undo():redo();}},`${i+1}. ${act.label||'編集操作'}`)));$('work-history-title').textContent=which==='undo'?'取り消し履歴':'やり直し履歴';dlg.showModal();}
 function templates(){return readList('wn-country-templates');}
-function templateBlocks(blocks){return blocks.map(b=>{const x=JSON.parse(JSON.stringify(b));x.id='B'+uid();if(x.type==='memo'){x.text=String(x.text||'').split('\n').filter(t=>/^\s*#{1,6}\s/.test(t)).join('\n')||'見出し';}else if(x.type==='trend'){x.rows=x.rows.map(()=>({x:'',y:null}));}else{x.items=x.items.map(it=>({...it,value:null}));}return x;});}
+function templateBlocks(blocks){return blocks.map(b=>{const x=JSON.parse(JSON.stringify(b));x.id='B'+uid();if(x.type==='memo'){x.text=String(x.text||'').split('\n').filter(t=>/^\s*#{1,6}\s/.test(t)).join('\n')||'見出し';}else if(x.type==='trend'){x.rows=x.rows.map(()=>({x:'',y:null}));}else if(x.type==='trade'){x.rows=x.rows.map(blankTradeRow);}else{x.items=x.items.map(it=>({...it,value:null}));}return x;});}
 function templateMenu(){if(!state.edit||!state.selectedCountryKey)return;const dlg=$('template-dialog'), list=$('template-list');list.replaceChildren();const entries=templates();entries.forEach((t,i)=>{const row=h('div',{class:'template-row'},h('button',{type:'button',class:'chip-btn',onclick:()=>{const e=cvEntry(true);if(!e)return;if(e.blocks?.length&&!confirm('既存の内容を残して末尾に追加しますか？'))return;const bs=templateBlocks(t.blocks), offset=cvBottom();for(const b of bs)b.y+=offset?offset+CV_GAP:0;(e.blocks=e.blocks||[]).push(...bs);cvCommit();renderCanvas();dlg.close();}},t.name),h('button',{type:'button',class:'chip-btn danger',onclick:()=>{if(confirm('テンプレートを削除しますか？')){entries.splice(i,1);lsSet('wn-country-templates',JSON.stringify(entries));dlg.close();templateMenu();}}},'削除'));list.append(row);});dlg.showModal();}
 function initWorkExtras(){
 $('work-toggle').checked=workMode;$('work-toggle').onchange=e=>{workMode=e.target.checked;lsSet('wn-work-mode',workMode?'1':'0');updateUI();};

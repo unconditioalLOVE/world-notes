@@ -1842,3 +1842,14 @@ body.wn-work-theme #work-layer-badge #active-layer-name { color:#fff; }
 .zone-raster-image { visibility:hidden; pointer-events:none; }
 .zone-raster-preview > .zone-vector { display:none; }
 .zone-raster-preview > .zone-raster-image { visibility:visible; }
+
+/* 国メモ：輸出・輸入表（品目名のみ） */
+.cv-trade-head-bg { fill: #ededed; }
+.cv-trade-border { fill: none; stroke: #aaa; stroke-width: 0.8; }
+.cv-trade-heading { fill: #222; font-weight: 700; }
+.cv-trade-text { fill: #222; font-size: 12px; }
+.cv-trade-labels { padding-right: 33px; margin: 0 0 6px; font-size: 12px; font-weight: 600; }
+.cv-trade-labels span { flex: 1 1 0; min-width: 0; padding-left: 9px; }
+body.wn-work-theme .cv-trade-head-bg { fill: #383b47; }
+body.wn-work-theme .cv-trade-border { stroke: #777b87; }
+body.wn-work-theme .cv-trade-heading, body.wn-work-theme .cv-trade-text { fill: #f4f4f4; }
