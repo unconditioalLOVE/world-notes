@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const W = 1000;
-const BUILD = '2026-12-07-v106';
+const BUILD = '2026-12-07-v107';
 const KEY = 'world-notes-v4';
 const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
 const TAP_DIST = 8;
@@ -1301,7 +1301,7 @@ return kind === 'climate' ? state.showClimate : state.showAgriculture;
 }
 function renderLegendZoneOverlay() {
 if (!legendZone || st.quizMapOn || !dataReady) return;
-paintZoneOutline(legendZone, false);
+paintZoneOutline(legendZone, true);
 }
 function setLegendZone(next) {
 if (!next && !legendZone) return;
