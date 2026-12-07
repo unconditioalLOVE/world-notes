@@ -1853,3 +1853,18 @@ body.wn-work-theme #work-layer-badge #active-layer-name { color:#fff; }
 body.wn-work-theme .cv-trade-head-bg { fill: #383b47; }
 body.wn-work-theme .cv-trade-border { stroke: #777b87; }
 body.wn-work-theme .cv-trade-heading, body.wn-work-theme .cv-trade-text { fill: #f4f4f4; }
+
+/* v106: clickable legend entries, retaining the original compact layout. */
+#svg-base .zone-legend-filtered { display:none; }
+#climate-legend .zone-legend-choice, #agriculture-legend .zone-legend-choice {
+  appearance:none; border:0; padding:0; margin:0; background:none; color:inherit;
+  font:inherit; text-align:left; cursor:pointer; border-radius:2px;
+}
+#agriculture-legend .zone-legend-choice { display:flex; align-items:center; gap:4px; width:100%; line-height:inherit; }
+#climate-legend .zone-legend-choice[aria-pressed="true"],
+#agriculture-legend .zone-legend-choice[aria-pressed="true"] {
+  box-shadow:0 0 0 1px currentColor; background:rgba(128,128,128,.16);
+}
+#climate-legend .zone-legend-choice:focus-visible, #agriculture-legend .zone-legend-choice:focus-visible {
+  outline:1px solid currentColor; outline-offset:2px;
+}

@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const W = 1000;
-const BUILD = '2026-12-07-v105';
+const BUILD = '2026-12-07-v106';
 const KEY = 'world-notes-v4';
 const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
 const TAP_DIST = 8;
@@ -696,6 +696,7 @@ abortGesture(); finalizeText(); closeStampMenu(); endLayerDrag();
 closeMemo(); closeAllPanels();
 save();
 modes[state.mode] = snapshotMode();
+setLegendZone(null);
 state.mode = mode; Object.assign(state, modes[mode]);
 state.lassoKey = null;
 if (state.edit) state.tool = 'pin';
@@ -972,6 +973,7 @@ motionCanvases.forEach(c => { c.style.transform = css; });
 motionPreview = true;
 positionPins(true); positionMarks(); positionNotes();
 if (st.zoneQuiz && st.quizMapOn) renderZoneQuizOverlay();
+else if (legendZone && !st.quizMapOn) renderLegendZoneOverlay();
 }
 function patScale() { return Math.pow(2, Math.round(Math.log2(1 / state.transform.k))); }
 function applyPatScale(force) {
@@ -998,7 +1000,10 @@ positionMarks();
 positionNotes();
 positionEditor();
 if (st.zoneQuiz && st.quizMapOn) renderZoneQuizOverlay();
-else redraw();
+else {
+if (legendZone && !st.quizMapOn) renderLegendZoneOverlay();
+redraw();
+}
 if (state.edit && state.tool === 'draw') updateSizePreview();
 renderedTf = { ...state.transform }; lastFullAt = performance.now();
 if (duringMotion) {
@@ -1076,6 +1081,8 @@ const AGRICULTURE_COLORS = AGRICULTURE_LEGEND.flatMap(g => g.items.map(x=>x[1]))
 const AGRICULTURE_LABELS = AGRICULTURE_LEGEND.flatMap(g => g.items.map(x => x[0]));
 let climateFeats = [], agricultureFeats = [];
 let climateDrawPaths = [], agricultureDrawPaths = [];
+// Temporary UI selection only; never included in saved or synced map data.
+let legendZone = null;
 let zoneQuizLandPath = null, zoneQuizLakePath = null;
 const zoneQuizPathCache = new Map();
 let zoneQuizMask = null, zoneQuizEroded = null;
@@ -1139,7 +1146,7 @@ agricultureDrawPaths = batchZonePaths(agricultureFeats);
 const ZONE_RASTER_SIZE = 2048;
 let zoneRaster = null, zoneRasterIdle = null;
 function zoneRasterKind() {
-if (!dataReady || st.quizMapOn) return null;
+if (!dataReady || st.quizMapOn || legendZone) return null;
 const kind = state.showAgriculture ? 'agriculture' : state.showClimate ? 'climate' : null;
 if (!kind) return null;
 const root = svgBase.select('.'+kind).node();
@@ -1289,13 +1296,51 @@ svgPins.append('g').attr('class', 'notes');
 svgPins.append('g').attr('class', 'pins');
 }
 const CL_OPEN = 'wn-climate-legend-open';
+function legendLayerOn(kind) {
+return kind === 'climate' ? state.showClimate : state.showAgriculture;
+}
+function renderLegendZoneOverlay() {
+if (!legendZone || st.quizMapOn || !dataReady) return;
+paintZoneOutline(legendZone, false);
+}
+function setLegendZone(next) {
+if (!next && !legendZone) return;
+setZoneRasterPreview(false);
+legendZone = next;
+for (const kind of ['climate', 'agriculture']) {
+svgBase.select('.'+kind).classed('zone-legend-filtered', legendZone?.kind === kind);
+const el = $(kind+'-legend');
+el?.querySelectorAll('[data-zone-code]').forEach(btn => {
+btn.setAttribute('aria-pressed', String(legendZone?.kind === kind && String(legendZone.code) === btn.dataset.zoneCode));
+});
+}
+if (st.quizMapOn) return; // The quiz owns the shared canvas while it is active.
+if (legendZone) renderLegendZoneOverlay();
+else { clearZoneQuizOverlay(); queueZoneRaster(); }
+}
+function syncLegendZone() {
+if (legendZone && !legendLayerOn(legendZone.kind)) setLegendZone(null);
+}
+function bindLegendZoneButtons(el, kind) {
+el.addEventListener('click', e => {
+const btn = e.target.closest('button[data-zone-code]');
+if (!btn || !dataReady || st.quizMapOn || !legendLayerOn(kind)) return;
+const code = btn.dataset.zoneCode;
+if (legendZone?.kind === kind && String(legendZone.code) === code) setLegendZone(null);
+else if ((kind === 'climate' ? climateDrawPaths : agricultureDrawPaths).some(f => String(f.code) === code)) {
+setLegendZone({kind, code, key: `zone:${kind}:${code}`});
+}
+});
+}
 function updateClimateLegend() {
 queueZoneRaster();
 const el = $('climate-legend');
 if (!el) return;
 el.classList.toggle('hidden', !state.showClimate);
+syncLegendZone();
 if (!el.dataset.bound) {
 el.dataset.bound = '1';
+bindLegendZoneButtons(el, 'climate');
 const set = open => { el.classList.toggle('open', open); $('cl-toggle')?.setAttribute('aria-expanded', open ? 'true' : 'false'); };
 set(lsGetSafe(CL_OPEN) === '1');
 $('cl-toggle')?.addEventListener('click', () => {
@@ -1308,9 +1353,11 @@ try { localStorage.setItem(CL_OPEN, open ? '1' : '0'); } catch (_) { }
 function updateAgricultureLegend() {
 const el = $('agriculture-legend'); if (!el) return;
 el.classList.toggle('hidden', !state.showAgriculture);
+syncLegendZone();
 if (!el.dataset.bound) {
 el.dataset.bound = '1';
-$('ag-body').innerHTML = AGRICULTURE_LEGEND.map(g => `<section><b>${g.g}</b>${g.items.map(([name,color])=>`<div><i style="background:${color}"></i>${name}</div>`).join('')}</section>`).join('') + '<p class="ag-source">添付図に基づく概略区分。資料外・判定不能地域は無着色。</p>';
+$('ag-body').innerHTML = AGRICULTURE_LEGEND.map(g => `<section><b>${g.g}</b>${g.items.map(([name,color])=>`<div><button type="button" class="zone-legend-choice" data-zone-code="${AGRICULTURE_LABELS.indexOf(name)+1}" aria-pressed="false"><i style="background:${color}"></i>${name}</button></div>`).join('')}</section>`).join('') + '<p class="ag-source">添付図に基づく概略区分。資料外・判定不能地域は無着色。</p>';
+bindLegendZoneButtons(el, 'agriculture');
 const set = open => {el.classList.toggle('open',open);$('ag-toggle').setAttribute('aria-expanded',String(open));};
 set(lsGetSafe('wn-agriculture-legend-open')==='1');
 $('ag-toggle').addEventListener('click',()=>{const open=!el.classList.contains('open');set(open);lsSet('wn-agriculture-legend-open',open?'1':'0');});
@@ -5072,7 +5119,12 @@ zoneQuizMask = zoneQuizEroded = null;
 }
 function renderZoneQuizOverlay() {
 const q = st.zoneQuiz?.pool[st.zoneQuiz.idx];
-if (!q || !st.quizMapOn || !sw || !sh) return;
+if (!q || !st.quizMapOn) return;
+paintZoneOutline(q, st.qRevealed);
+}
+// Shared with the fixed-layer legend: exactly the same clipped inner outline.
+function paintZoneOutline(q, revealed) {
+if (!q || !sw || !sh) return;
 const item = (q.kind === 'climate' ? climateDrawPaths : agricultureDrawPaths).find(f => String(f.code) === String(q.code));
 if (!item) return;
 if (!zoneQuizLandPath) zoneQuizLandPath = new Path2D(feats.map(f => f._d).join(' '));
@@ -5107,7 +5159,7 @@ for (const [dx,dy] of [[-r,0],[r,0],[0,-r],[0,r]]) e.drawImage(mask,dx,dy);
 e.globalCompositeOperation = 'source-over';
 out.drawImage(mask,-pad,-pad);
 out.globalCompositeOperation = 'destination-out'; out.drawImage(eroded,-pad,-pad);
-if (st.qRevealed) {
+if (revealed) {
 m.globalCompositeOperation = 'source-in'; m.fillStyle = item.color; m.fillRect(0,0,mw,mh);
 m.globalCompositeOperation = 'source-over';
 out.globalCompositeOperation = 'destination-over'; out.globalAlpha = .88; out.drawImage(mask,-pad,-pad);
@@ -5116,6 +5168,7 @@ out.globalAlpha = 1; out.globalCompositeOperation = 'source-over';
 cv.classList.remove('hidden');
 }
 function applyZoneQuizMap(q) {
+setLegendZone(null);
 setZoneRasterPreview(false);
 st.quizMapOn = true;
 $('app').classList.add('quiz-map-mode');
@@ -5243,6 +5296,7 @@ setPanel(null);
 updateUI();
 }
 function setQuizPlaying(on) {
+if (on) setLegendZone(null);
 st.quizPlaying = !!on;
 const app = document.getElementById('app');
 if (app) {
@@ -5425,6 +5479,7 @@ const top3 = [...(ranks || [])].filter(r => r && r.countryKey)
 return { has, colorOf, top3 };
 }
 function applyQuizMapMode(ranks, field, markLimit = 5) {
+setLegendZone(null);
 setZoneRasterPreview(false);
 st.quizMapOn = true;
 document.getElementById('app')?.classList.add('quiz-map-mode');
