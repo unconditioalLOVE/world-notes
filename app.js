@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const W = 1000;
-const BUILD = '2026-12-07-v107';
+const BUILD = '2026-12-11-v108';
 const KEY = 'world-notes-v4';
 const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
 const TAP_DIST = 8;
@@ -578,6 +578,20 @@ state.layers.forEach(l => {
 if (!l.folderId && !inOrder.has('layer:' + l.id)) state.order.push({ t: 'layer', id: l.id });
 });
 }
+// A merged layer remains one editable layer; bands only preserve its original paint order.
+const LAYER_CONTENT = ['strokes','fills','stamps','texts','notes'];
+function partVisible(layer, item) {
+return !item.mergePart || layer.mergeParts?.find(p=>p.id===item.mergePart)?.visible !== false;
+}
+function paintParts(layer) {
+if (!layer.mergeParts?.length) return [layer];
+const parts = layer.mergeParts.filter(p=>p.visible !== false).map(p=>p.id).concat([null]);
+return parts.map(id=>({ id:layer.id, mergeBand:id,
+  strokes:layer.strokes.filter(s=>(s.mergePart||null)===id || (s.type==='eraser' && id!==null && (s.mergeEraseParts?.includes(id) || !s.mergePart))),
+  stamps:layer.stamps.filter(s=>(s.mergePart||null)===id),
+  texts:layer.texts.filter(t=>(t.mergePart||null)===id)
+}));
+}
 const folderColor = v => (/^#[0-9a-fA-F]{6}$/.test(v) ? v : null);
 const FOLDER_COLORS = ['#111111', '#d64545', '#e0861e', '#d4ad00', '#3a9a5b', '#2f7fb0', '#7a5bc0'];
 function folderById(id) { return (state.folders || []).find(f => f.id === id); }
@@ -836,6 +850,7 @@ id: l.id || 'L' + uid(),
 name: l.name || '無題',
 visible: l.visible !== false,
 folderId: l.folderId || null,
+...(Array.isArray(l.mergeParts) ? { mergeParts: l.mergeParts.filter(p => p && typeof p.id === 'string').map(p => ({id:p.id, visible:p.visible !== false})) } : {}),
 strokes: (Array.isArray(l.strokes) ? l.strokes : []).filter(s => s && Array.isArray(s.pts) && s.pts.length > 1)
 .map(s => {
 const w = s.width > 0 ? s.width : (s.px > 0 ? s.px / kInit : 1);
@@ -855,7 +870,7 @@ color: f.color || FILL_DEFAULT, solid: !!f.solid, solidColor: f.solidColor || FI
 stamps: isHistory() ? [] : (Array.isArray(l.stamps) ? l.stamps : []).filter(s => s && STAMP_BY[s.type] && isFinite(s.lon) && isFinite(s.lat) && s.size > 0),
 texts: (Array.isArray(l.texts) ? l.texts : []).filter(t => t && typeof t.text === 'string' && t.text.trim() && isFinite(t.lon) && isFinite(t.lat)),
 notes: (Array.isArray(l.notes) ? l.notes : []).filter(n => n && typeof n.text === 'string' && n.text.trim() && isFinite(n.lon) && isFinite(n.lat))
-.map(n => ({ id: n.id || 'N' + uid(), lon: n.lon, lat: n.lat, text: n.text }))
+.map(n => ({ id: n.id || 'N' + uid(), lon: n.lon, lat: n.lat, text: n.text, ...(typeof n.mergePart === 'string' ? {mergePart:n.mergePart} : {}) }))
 }));
 state.countries = cleanCountries(d.countries);
 if (d.rankings !== undefined) state.rankings = cleanRankings(d.rankings);
@@ -875,6 +890,7 @@ state.order = Array.isArray(d.order) ? d.order.filter(o => o && o.id && (o.t ===
 const fids = new Set(state.folders.map(f => f.id));
 state.layers.forEach(l => { if (l.folderId && !fids.has(l.folderId)) l.folderId = null; });
 ensureOrder();
+syncLayersZOrder();
 if (!layerSelectable(activeLayer())) state.activeLayerId = state.layers.find(layerSelectable)?.id || null;
 }
 function size() {
@@ -909,7 +925,7 @@ state.transform = { k, x: (sw - W * k) / 2, y: (sh - dockSpace()) / 2 - k * (yN 
 }
 function clampTf() {
 const t = state.transform;
-t.k = clamp(t.k, state.k0 * (state.mapLow ? 0.3 : 0.8), Math.max(state.k0 * 60, 12));
+t.k = clamp(t.k, state.k0 * (state.mapLow ? 0.3 : 0.8), Math.max(state.k0 * 180, 36));
 const m = 70;
 t.x = clamp(t.x, m - W * t.k, sw - m);
 t.y = clamp(t.y, m - W * t.k, sh - m);
@@ -920,7 +936,7 @@ return [(sx - x) / k, (sy - y) / k];
 }
 function zoomBy(sx, sy, f) {
 const t = state.transform;
-const nk = clamp(t.k * f, state.k0 * (state.mapLow ? 0.3 : 0.8), Math.max(state.k0 * 60, 12));
+const nk = clamp(t.k * f, state.k0 * (state.mapLow ? 0.3 : 0.8), Math.max(state.k0 * 180, 36));
 t.x = sx - (sx - t.x) * (nk / t.k);
 t.y = sy - (sy - t.y) * (nk / t.k);
 t.k = nk;
@@ -1399,6 +1415,7 @@ for (let i = state.layers.length - 1; i >= 0; i--) {
 const layer = state.layers[i];
 if (!layerEffectivelyVisible(layer)) continue;
 layer.fills.forEach(f => {
+if (!partVisible(layer,f)) return;
 if (!f.keys.some(k => byKey.has(k))) return;
 const c = f.above ? C2.above : C2.below;
 const add = paint => {
@@ -1465,7 +1482,7 @@ this._sig = sig;
 g.html(pinShape(d));
 if (d.id === state.selectedPinId) g.append('circle').attr('class', 'sel').attr('r', 11);
 if (state.pqId && d.id === state.pqId) g.append('circle').attr('class', 'pqring').attr('r', 15);
-if (pinTitle(d)) g.append('text').attr('class', 'lbl').attr('x', 11).attr('y', 4).text(pinTitle(d));
+if (pinTitle(d)) { g.append('line').attr('class', 'pin-leader').style('visibility','hidden'); g.append('text').attr('class', 'lbl').attr('x', 11).attr('y', 4).text(pinTitle(d)); }
 });
 positionPins();
 }
@@ -1481,36 +1498,61 @@ return `translate(${(x + m[0] * k).toFixed(1)},${(y + m[1] * k).toFixed(1)})`;
 if (fast === true) return;
 root.classed('zoomed', k / state.k0 >= 2.2);
 const scale = Math.max(.65, Math.min(1, .65 + .35 * (k / state.k0 - 1) / 1.2));
-const entries = [];
+const entries = [], dots = [];
 root.selectAll('g.pin').each(function(d) {
 const m = projection(drag?.pin === d ? drag.ll : [d.lon, d.lat]);
 const px = x + m[0] * k, py = y + m[1] * k;
-const label = this.querySelector('.lbl');
+const label = this.querySelector('.lbl'), line = this.querySelector('.pin-leader');
 this.style.setProperty('--pin-scale', scale);
+if (label) label.style.visibility = 'hidden';
+if (line) line.style.visibility = 'hidden';
+if (px < -20 || px > sw + 20 || py < -20 || py > sh + 20) return;
+const r = pinHasPrimate(d) ? 14 : 8 * scale;
+dots.push([px-r,py-r,px+r,py+r,d.id]);
 if (!label) return;
-label.setAttribute('x', 11 * scale);
-const priority = d.id === state.selectedPinId ? 4 : pinKind(d) === 'ruin' ? 3 : pinHasCapital(d) ? 3 : pinHasPrimate(d) ? 2 : pinHasLargest(d) ? 1 : 0;
-label.style.visibility = 'hidden';
-if (px < -10 || px > sw + 10 || py < -10 || py > sh + 10) return;
-const text = label.textContent;
-const sig = text + '|' + scale.toFixed(3);
+const selected = d.id === state.selectedPinId || d.id === state.pqId;
+const priority = selected ? 4 : pinKind(d) === 'ruin' || pinHasCapital(d) ? 3 : pinHasPrimate(d) ? 2 : pinHasLargest(d) ? 1 : 0;
+const text = label.textContent, sig = text + '|' + scale.toFixed(3);
 if (label._widthSig !== sig) {
 label._widthSig = sig;
 label._width = label.getComputedTextLength() || Array.from(text).length * 11 * scale;
 }
-entries.push({d, label, px, py, priority, w: label._width});
+entries.push({d, node:this, label, line, px, py, priority, selected, w:label._width, r});
 });
-entries.sort((a,b) => b.priority - a.priority || String(a.d.id).localeCompare(String(b.d.id)));
-const occupied = [];
-const dots = entries.map(e => [e.px - 7*scale, e.py - 7*scale, e.px + 7*scale, e.py + 7*scale, e.d.id]);
-const overlaps = (a,b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
-entries.forEach(e => {
-const box = [e.px + 9*scale, e.py - 9*scale, e.px + 13*scale + e.w, e.py + 7*scale];
-const selected = e.priority === 3;
-if (selected || (!occupied.some(b => overlaps(box,b)) && !dots.some(b => b[4] !== e.d.id && overlaps(box,b)))) {
-e.label.style.visibility = 'visible'; occupied.push(box);
+entries.sort((a,b) => b.priority-a.priority || String(a.d.id).localeCompare(String(b.d.id)));
+// A screen-space grid avoids testing every pin against every label on dense maps.
+const overlaps = (a,b) => a[0]<b[2] && a[2]>b[0] && a[1]<b[3] && a[3]>b[1];
+const gridCells = box => { const ids=[]; for(let ix=Math.floor(box[0]/48);ix<=Math.floor(box[2]/48);ix++) for(let iy=Math.floor(box[1]/48);iy<=Math.floor(box[3]/48);iy++) ids.push(ix+':'+iy); return ids; };
+const addBox = (grid,box) => { for(const id of gridCells(box)) { if(!grid.has(id)) grid.set(id,[]); grid.get(id).push(box); } };
+const blocked = (grid,box,skip) => gridCells(box).some(id=>(grid.get(id)||[]).some(b=>(skip===undefined||b[4]!==skip)&&overlaps(b,box)));
+const occupied = new Map(), dotGrid = new Map();
+dots.forEach(b=>addBox(dotGrid,b));
+const inView = b => b[0]>=2 && b[1]>=2 && b[2]<=sw-2 && b[3]<=sh-2;
+for (const e of entries) {
+const h = 11*scale, gap = e.r+4, pad = 2;
+const candidates = [];
+// Nearby placements first; distant ones have a small leader line.
+for (const extra of [0, 13, 27, 44, 64]) {
+const d = gap+extra;
+for (const [lx,ly] of [[d,4*scale],[-d-e.w,4*scale],[-e.w/2,-d],[-e.w/2,d+h], [d,-d],[-d-e.w,-d],[d,d+h],[-d-e.w,d+h]]) {
+const box = [e.px+lx-pad,e.py+ly-h-pad,e.px+lx+e.w+pad,e.py+ly+3*scale+pad];
+candidates.push({lx,ly,box,extra});
 }
-});
+}
+let chosen = candidates.find(c=>inView(c.box) && !blocked(occupied,c.box) && !blocked(dotGrid,c.box,e.d.id));
+if (!chosen && e.selected) chosen = candidates.find(c=>inView(c.box)) || candidates[0];
+if (!chosen) continue;
+e.label.setAttribute('x',chosen.lx); e.label.setAttribute('y',chosen.ly); e.label.style.visibility='visible';
+addBox(occupied,chosen.box);
+if (e.line && chosen.extra) {
+const tx = Math.max(chosen.lx, Math.min(0, chosen.lx+e.w));
+const ty = Math.max(chosen.ly-h/2, Math.min(0, chosen.ly));
+const len = Math.hypot(tx,ty) || 1;
+e.line.setAttribute('x1',tx/len*e.r); e.line.setAttribute('y1',ty/len*e.r);
+e.line.setAttribute('x2',tx); e.line.setAttribute('y2',ty); e.line.style.visibility='visible';
+}
+if (e.selected) e.node.parentNode.appendChild(e.node);
+}
 }
 function pinAt(sx, sy) {
 if (!state.guides.pins) return null;
@@ -1524,7 +1566,7 @@ if (d < bd) { bd = d; best = p; }
 return best;
 }
 const NOTE_HIT = 15;
-function visibleNotes() { return state.layers.filter(l => layerEffectivelyVisible(l)).flatMap(l => l.notes.map(n => ({ layer: l, n }))); }
+function visibleNotes() { return state.layers.filter(l => layerEffectivelyVisible(l)).flatMap(l => l.notes.filter(n=>partVisible(l,n)).map(n => ({ layer: l, n }))); }
 function renderNotes() {
 const root = svgPins.select('g.notes');
 if (root.empty()) return;
@@ -1532,7 +1574,7 @@ const sel = root.selectAll('g.note').data(visibleNotes(), d => d.n.id);
 sel.exit().remove();
 const en = sel.enter().append('g').attr('class', 'note')
 .html('<rect class="nb" x="-9" y="-9" width="18" height="18" rx="5"/><path class="nl" d="M-4.5 -3H4.5M-4.5 0.5H4.5M-4.5 4H0.5"/>');
-en.merge(sel).classed('sel', d => d.n.id === state.selectedNoteId);
+en.merge(sel).order().classed('sel', d => d.n.id === state.selectedNoteId);
 positionNotes();
 }
 function positionNotes() {
@@ -1772,8 +1814,8 @@ drawStroke(c, s);
 });
 if (clipped) c.restore();
 }
-function drawLayerStrokes(layer) {
-const list = (cur && layer.id === state.activeLayerId) ? layer.strokes.concat([cur]) : layer.strokes;
+function drawLayerStrokes(layer, pending = layer.id === state.activeLayerId ? cur : null) {
+const list = pending ? layer.strokes.concat([pending]) : layer.strokes;
 if (!list.length) return;
 if (!list.some(s => s.type === 'eraser')) {
 paintList(xAbove, list.filter(s => s.above));
@@ -1936,9 +1978,12 @@ c.save(); c.beginPath(); c.rect(0,0,W,W); c.clip();
 for (let i = state.layers.length - 1; i >= 0; i--) {
 const layer = state.layers[i];
 if (!layerEffectivelyVisible(layer)) continue;
-drawLayerStrokes(layer);
-drawStamps(layer);
-drawTexts(xAbove, layer);
+for (const part of paintParts(layer)) {
+const pending = cur && layer.id===state.activeLayerId && (cur.type==='eraser' || !part.mergeBand) ? cur : null;
+drawLayerStrokes(part,pending);
+drawStamps(part);
+drawTexts(xAbove,part);
+}
 }
 [xBelow,xAbove,xTop].forEach(c => c.restore());
 drawLassoOverlay();
@@ -2055,6 +2100,7 @@ renderPins();
 renderNotes();
 redraw();
 if (state.panel === 'layer') renderLayers();
+else updateActiveLayerBadge();
 updateUndoButtons();
 }
 let editSession = 0;
@@ -2190,7 +2236,7 @@ const [mx, my] = toMap(sx, sy);
 const thr = 14 / state.transform.k;
 let best = null, bd = Infinity;
 layer.strokes.forEach(s => {
-if (s.type !== 'pen') return;
+if (s.type !== 'pen' || !partVisible(layer,s)) return;
 for (const m of strokeParts(s)) for (let i = 1; i < m.length; i++) {
 const d = distPointToSeg(mx, my, m[i - 1][0], m[i - 1][1], m[i][0], m[i][1]) - s.width / 2;
 if (d < bd) { bd = d; best = s; }
@@ -2203,6 +2249,7 @@ const layer = drawable();
 if (!layer) return;
 const [mx, my] = toMap(sx, sy), k = state.transform.k;
 const hit = layer.stamps.filter(s => {
+if (!partVisible(layer,s)) return false;
 const m = smap(s);
 return Math.hypot(m[0] - mx, m[1] - my) < Math.max(s.size / 2, 12 / k);
 });
@@ -2324,7 +2371,7 @@ const [mx, my] = toMap(sx, sy);
 const ll = projection.invert([mx, my]);
 if (!ll) return false;
 const hit = layer.fills.filter(f => {
-if (f.kind === 'lasso') return false;
+if (f.kind === 'lasso' || !partVisible(layer,f)) return false;
 return f.keys.some(k => {
 const ft = byKey.get(k);
 if (!ft) return false;
@@ -2341,7 +2388,7 @@ function eraseLassoAt(sx, sy) {
 const layer = drawable();
 if (!layer) return false;
 const [mx, my] = toMap(sx, sy);
-const hit = layer.fills.filter(f => f.kind === 'lasso' && Array.isArray(f.pts) && f.pts.length >= 3 && d3.polygonContains(mpts(f), [mx, my]));
+const hit = layer.fills.filter(f => partVisible(layer,f) && f.kind === 'lasso' && Array.isArray(f.pts) && f.pts.length >= 3 && d3.polygonContains(mpts(f), [mx, my]));
 if (hit.length) { perform(A.removeFills(layer, hit)); return true; }
 return false;
 }
@@ -2394,7 +2441,7 @@ for (let i = 0; i < state.layers.length; i++) {
 const layer = state.layers[i];
 if (!layerEffectivelyVisible(layer)) continue;
 for (let j = layer.texts.length - 1; j >= 0; j--) {
-const t = layer.texts[j], r = textRect(t);
+const t = layer.texts[j]; if (!partVisible(layer,t)) continue; const r = textRect(t);
 let qx = sx, qy = sy;
 if (t.rot) {
 const q = measureText(t), k = state.transform.k, m = projection([t.lon, t.lat]);
@@ -5983,9 +6030,9 @@ const SYS_LAYERS = [
 function updateActiveLayerBadge() {
 const el = $('active-layer-name'), layer = activeLayer();
 const folder = layer?.folderId ? folderById(layer.folderId) : null;
-const label = layer ? (folder ? `${folder.name} / ${layer.name}` : layer.name) : '';
+const label = layer ? (folder ? `${folder.name} / ${layer.name}` : layer.name) : (folderById(state.selectedFolderId)?.name || '');
 el.textContent = label;
-$('work-layer-badge').classList.toggle('hidden', !state.edit || !layer);
+$('work-layer-badge').classList.toggle('hidden', !state.edit || !label);
 el.title = label;
 }
 function layerFillCount(layer) {
@@ -6061,6 +6108,7 @@ div.innerHTML = `
           <div class="lmeta">塗り <b>${nFill}</b> ${isHistory() ? '' : `・ スタンプ <b>${layer.stamps.length}</b> `}・ 文字 <b>${layer.texts.length}</b> ・ メモ <b>${layer.notes.length}</b></div>
         </div>
         <div class="lactions edit-only">
+          ${active && nextMergeLayer(layer) ? '<button type="button" class="layer-merge-btn" data-act="merge" title="すぐ下のレイヤーと統合" aria-label="すぐ下のレイヤーと統合">統合</button>' : ''}
           <button type="button" data-act="rename" title="名前変更" aria-label="名前変更">✎</button>
           <button type="button" class="drag-handle" data-act="drag" title="長押し不要：ドラッグで並び替え">⠿</button>
           <button data-act="del" title="削除">${ICON.del}</button>
@@ -6070,7 +6118,7 @@ list.appendChild(div);
 const renderFolderRow = (folder) => {
 const kids = layersInFolder(folder.id);
 const div = document.createElement('div');
-const sel = state.edit && folder.open && activeLayer()?.folderId === folder.id;
+const sel = state.edit && (state.selectedFolderId===folder.id || (folder.open && activeLayer()?.folderId === folder.id));
 div.className = 'layer-item folder'
 + (sel ? ' active' : '')
 + (folder.open ? ' open' : '')
@@ -6114,6 +6162,64 @@ const l = state.layers.find(x => x.id === o.id);
 if (l && !l.folderId) renderLayerRow(l, 0);
 }
 });
+}
+function layerLayoutSnapshot() {
+return {layers:state.layers.slice(), folders:state.folders.slice(), order:state.order.map(o=>({...o})),
+  membership:state.layers.map(l=>[l,l.folderId]), open:state.folders.map(f=>[f,f.open]),
+  active:state.activeLayerId, selected:state.selectedFolderId};
+}
+function restoreLayerLayout(snap) {
+if (state.textSel && !snap.layers.includes(state.textSel.layer)) finalizeText();
+state.layers=snap.layers.slice(); state.folders=snap.folders.slice(); state.order=snap.order.map(o=>({...o}));
+snap.membership.forEach(([l,id])=>{l.folderId=id;}); snap.open.forEach(([f,on])=>{f.open=on;});
+state.activeLayerId=snap.active; state.selectedFolderId=snap.selected;
+if (state.activeLayerId && !layerSelectable(activeLayer())) state.activeLayerId=null;
+updateActiveLayerBadge();
+}
+function commitLayerLayout(before,label) {
+const after=layerLayoutSnapshot();
+rememberAction({label,undo:()=>restoreLayerLayout(before),redo:()=>restoreLayerLayout(after)});
+afterChange(); updateActiveLayerBadge();
+}
+function nextMergeLayer(layer) {
+if (!layer) return null;
+if (layer.folderId) {
+const kids=layersInFolder(layer.folderId); return kids[kids.indexOf(layer)+1] || null;
+}
+const i=orderIndex(layer.id,'layer'), next=state.order[i+1];
+return i>=0 && next?.t==='layer' ? state.layers.find(l=>l.id===next.id && !l.folderId) || null : null;
+}
+function mergeLayers(top) {
+const bottom=nextMergeLayer(top); if (!bottom || top.id!==state.activeLayerId) return;
+finalizeText(); abortGesture();
+const before=layerLayoutSnapshot();
+const merged={...blankLayer(top.name===bottom.name ? top.name : '統合されたレイヤー'), folderId:top.folderId,
+  visible:top.visible || bottom.visible, mergeParts:[]};
+const mixed=top.visible!==bottom.visible;
+for (const src of [bottom,top]) {
+const oldParts=src.mergeParts || [], current='MP'+uid();
+const partMap=new Map(oldParts.map(p=>[p.id,'MP'+uid()]));
+const on=!mixed || src.visible;
+merged.mergeParts.push(...oldParts.map(p=>({id:partMap.get(p.id),visible:on && p.visible!==false})),{id:current,visible:on});
+for (const key of LAYER_CONTENT) {
+const copy=src[key].map(item=>{
+const next={...item,mergePart:partMap.get(item.mergePart)||current};
+if (key==='strokes' && item.type==='eraser') {
+const targets=item.mergeEraseParts || (!item.mergePart ? oldParts.map(p=>p.id) : []);
+next.mergeEraseParts=targets.map(id=>partMap.get(id)).filter(Boolean);
+}
+return next;
+});
+// Notes use the reverse (top-first) list order in the existing SVG renderer.
+if (key==='notes') merged[key].unshift(...copy); else merged[key].push(...copy);
+}
+}
+const at=state.layers.indexOf(top);
+state.layers=state.layers.filter(l=>l!==top && l!==bottom); state.layers.splice(at,0,merged);
+state.order=state.order.flatMap(o=>o.t==='layer' && o.id===top.id ? [{t:'layer',id:merged.id}] : o.t==='layer' && o.id===bottom.id ? [] : [o]);
+state.activeLayerId=merged.id; state.selectedFolderId=null;
+syncLayersZOrder(); commitLayerLayout(before,'レイヤーの統合');
+showToast(mixed ? '統合しました。非表示の内容は表示切替で表示できます' : 'レイヤーを統合しました');
 }
 function orderIndex(id, t) {
 return state.order.findIndex(o => o.id === id && o.t === t);
@@ -6229,6 +6335,7 @@ save(); renderLayers();
 return;
 }
 if (act === 'del' && state.edit) {
+finalizeText(); const before=layerLayoutSnapshot();
 const oi = orderIndex(id, 'folder');
 const kids = layersInFolder(id);
 kids.forEach(l => { l.folderId = null; });
@@ -6238,33 +6345,36 @@ const inserts = kids.map(l => ({ t: 'layer', id: l.id }));
 if (oi >= 0) state.order.splice(oi, 0, ...inserts);
 else state.order.push(...inserts);
 if (state.selectedFolderId === id) state.selectedFolderId = null;
-ensureOrder();
-save(); renderLayers();
+ensureOrder(); syncLayersZOrder(); commitLayerLayout(before,'ファイルレイヤーの解除');
 return;
+}
+if (!act && state.edit) {
+finalizeText(); abortGesture(); state.activeLayerId=null; state.selectedFolderId=id; renderLayers();
 }
 return;
 }
 const layer = state.layers.find(l => l.id === id);
 if (!layer) return;
+if (act === 'merge' && state.edit) { mergeLayers(layer); return; }
 if (act === 'eye') {
 layer.visible = !layer.visible;
+if (layer.visible && layer.mergeParts) layer.mergeParts=layer.mergeParts.map(p=>({...p,visible:true}));
 save(); renderLayers(); renderFills(); redraw(); renderNotes();
 return;
 }
 if (act === 'del' && state.edit) {
 if (state.layers.length <= 1) { showToast('描画レイヤーは最低1つ必要です'); return; }
 if (!confirm(`レイヤー「${layer.name}」を削除しますか？`)) return;
-finalizeText();
+finalizeText(); const before=layerLayoutSnapshot();
 state.layers = state.layers.filter(l => l !== layer);
 state.order = state.order.filter(o => !(o.t === 'layer' && o.id === id));
 if (state.activeLayerId === layer.id) state.activeLayerId = state.layers.find(layerSelectable)?.id || null;
-state.undo.length = 0; state.redo.length = 0; updateUndoButtons();
-save(); renderLayers(); renderFills(); redraw(); renderNotes();
+commitLayerLayout(before,'レイヤーの削除');
 return;
 }
 if (!act && state.edit) {
 if (!layerSelectable(layer)) return;
-state.selectedFolderId = layer.folderId || null;
+state.selectedFolderId = null;
 if (state.activeLayerId !== layer.id) {
 finalizeText();
 state.activeLayerId = layer.id;
@@ -6395,7 +6505,8 @@ syncLayersZOrder();
 return true;
 }
 if (dragKind === 'folder') {
-if (drop.mode === 'into') return false;
+if (drop.mode === 'into' || drop.folderId===dragId) return false;
+if (drop.folderId) drop={...drop,targetId:drop.folderId,targetKind:'folder'};
 state.order = state.order.filter(o => !(o.t === 'folder' && o.id === dragId));
 let ti = drop.targetKind === 'folder'
 ? state.order.findIndex(o => o.t === 'folder' && o.id === drop.targetId)
@@ -6415,6 +6526,7 @@ return [e.clientX, e.clientY];
 function activateDrag(x, y) {
 if (!ld || ld.ready) return;
 ld.ready = true;
+ld.before = layerLayoutSnapshot();
 const list = $('layer-list');
 if (list) list.classList.add('is-dragging');
 document.body.style.userSelect = 'none';
@@ -6494,13 +6606,17 @@ function finishDrag(x, y) {
 if (!ld) return;
 clearTimeout(ld.holdT);
 const wasDrag = ld.ready && (ld.moved || ld.immediate);
-const dragId = ld.id, dragKind = ld.kind;
+const dragId = ld.id, dragKind = ld.kind, before = ld.before;
 let drop = ld.drop;
 if (wasDrag && !drop) drop = resolveDrop(x, y, dragId, dragKind);
 endLayerDrag();
 if (!wasDrag) return;
-if (applyDrop(dragId, dragKind, drop)) {
-save(); renderLayers(); renderFills(); redraw(); renderNotes();
+if (before && applyDrop(dragId, dragKind, drop)) {
+syncLayersZOrder();
+const after=layerLayoutSnapshot();
+const key=s=>JSON.stringify([s.order,s.membership.map(([l,id])=>[l.id,id]),s.layers.map(l=>l.id)]);
+if (key(before)!==key(after)) commitLayerLayout(before,dragKind==='folder'?'ファイルレイヤーの移動':'レイヤーの移動');
+else { save(); renderLayers(); }
 }
 }
 function canDragFromTarget(t) {
@@ -6997,21 +7113,27 @@ else { closeMemo(true); setPanel('sync'); renderSyncPanel(); renderGeminiSetting
 };
 $('btn-add-layer').onclick = () => {
 if (!state.edit) return;
-const l = blankLayer('新しいレイヤー');
-state.layers.unshift(l);
-state.order.unshift({ t: 'layer', id: l.id });
-state.activeLayerId = l.id;
-save(); renderLayers();
+finalizeText(); abortGesture(); const before=layerLayoutSnapshot();
+const l = blankLayer('新しいレイヤー'), current=activeLayer(), folder=folderById(state.selectedFolderId);
+if (current?.folderId) {
+l.folderId=current.folderId; state.layers.splice(state.layers.indexOf(current),0,l);
+} else {
+const at=folder ? orderIndex(folder.id,'folder') : current ? orderIndex(current.id,'layer') : 0;
+state.order.splice(Math.max(0,at),0,{t:'layer',id:l.id}); state.layers.unshift(l);
+}
+state.activeLayerId=l.id; state.selectedFolderId=null; syncLayersZOrder();
+commitLayerLayout(before,'レイヤーの追加');
 };
 const addFolderBtn = $('btn-add-folder');
 if (addFolderBtn) addFolderBtn.onclick = () => {
 if (!state.edit) return;
 if (!Array.isArray(state.folders)) state.folders = [];
 if (!Array.isArray(state.order)) state.order = [];
+finalizeText(); const before=layerLayoutSnapshot();
 const f = blankFolder('フォルダ');
 state.folders.unshift(f);
 state.order.unshift({ t: 'folder', id: f.id });
-save(); renderLayers();
+state.activeLayerId=null; state.selectedFolderId=f.id; commitLayerLayout(before,'ファイルレイヤーの追加');
 showToast('フォルダを追加しました');
 };
 $('btn-reset-view').onclick = () => { fitView(); applyTf(); };

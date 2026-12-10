@@ -1868,3 +1868,8 @@ body.wn-work-theme .cv-trade-heading, body.wn-work-theme .cv-trade-text { fill: 
 #climate-legend .zone-legend-choice:focus-visible, #agriculture-legend .zone-legend-choice:focus-visible {
   outline:1px solid currentColor; outline-offset:2px;
 }
+
+/* v108: compact merge action and screen-space pin callouts */
+.pin .pin-leader { stroke:#6d747b; stroke-width:0.8px; opacity:.85; pointer-events:none; }
+#app.pq-playing .pin .pin-leader { display:none; }
+#layer-list .lactions .layer-merge-btn { width:auto; min-width:34px; padding:0 5px; font-size:11px; font-weight:600; color:inherit; border:1px solid currentColor; border-radius:7px; }
