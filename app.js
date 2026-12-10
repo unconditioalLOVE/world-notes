@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const W = 1000;
-const BUILD = '2026-12-11-v108';
+const BUILD = '2026-12-11-v109';
 const KEY = 'world-notes-v4';
 const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
 const TAP_DIST = 8;
@@ -1482,7 +1482,7 @@ this._sig = sig;
 g.html(pinShape(d));
 if (d.id === state.selectedPinId) g.append('circle').attr('class', 'sel').attr('r', 11);
 if (state.pqId && d.id === state.pqId) g.append('circle').attr('class', 'pqring').attr('r', 15);
-if (pinTitle(d)) { g.append('line').attr('class', 'pin-leader').style('visibility','hidden'); g.append('text').attr('class', 'lbl').attr('x', 11).attr('y', 4).text(pinTitle(d)); }
+if (pinTitle(d)) g.append('text').attr('class', 'lbl').attr('x', 11).attr('y', 4).text(pinTitle(d));
 });
 positionPins();
 }
@@ -1502,10 +1502,12 @@ const entries = [], dots = [];
 root.selectAll('g.pin').each(function(d) {
 const m = projection(drag?.pin === d ? drag.ll : [d.lon, d.lat]);
 const px = x + m[0] * k, py = y + m[1] * k;
-const label = this.querySelector('.lbl'), line = this.querySelector('.pin-leader');
+const label = this.querySelector('.lbl');
 this.style.setProperty('--pin-scale', scale);
-if (label) label.style.visibility = 'hidden';
-if (line) line.style.visibility = 'hidden';
+if (label) {
+label.style.visibility = 'hidden';
+label.setAttribute('x', 11*scale); label.setAttribute('y', 4);
+}
 if (px < -20 || px > sw + 20 || py < -20 || py > sh + 20) return;
 const r = pinHasPrimate(d) ? 14 : 8 * scale;
 dots.push([px-r,py-r,px+r,py+r,d.id]);
@@ -1517,7 +1519,7 @@ if (label._widthSig !== sig) {
 label._widthSig = sig;
 label._width = label.getComputedTextLength() || Array.from(text).length * 11 * scale;
 }
-entries.push({d, node:this, label, line, px, py, priority, selected, w:label._width, r});
+entries.push({d, node:this, label, px, py, priority, selected, w:label._width, r});
 });
 entries.sort((a,b) => b.priority-a.priority || String(a.d.id).localeCompare(String(b.d.id)));
 // A screen-space grid avoids testing every pin against every label on dense maps.
@@ -1527,32 +1529,40 @@ const addBox = (grid,box) => { for(const id of gridCells(box)) { if(!grid.has(id
 const blocked = (grid,box,skip) => gridCells(box).some(id=>(grid.get(id)||[]).some(b=>(skip===undefined||b[4]!==skip)&&overlaps(b,box)));
 const occupied = new Map(), dotGrid = new Map();
 dots.forEach(b=>addBox(dotGrid,b));
+// At world/regional scale keep the original right-side labels and suppress
+// collisions. At close city scale only, try short alternatives for hidden names.
+const closeZoom = k / state.k0 >= 12;
 const inView = b => b[0]>=2 && b[1]>=2 && b[2]<=sw-2 && b[3]<=sh-2;
+const candidate = (e,lx,ly) => ({lx,ly,box:[e.px+lx-2,e.py+ly-13*scale,e.px+lx+e.w+2,e.py+ly+5*scale]});
+const primary = e => candidate(e,11*scale,4);
+const alternatives = e => {
+const gap = e.r+3;
+return [candidate(e,-gap-e.w,4),candidate(e,-e.w/2,-gap),candidate(e,-e.w/2,gap+11*scale)];
+};
+const available = (e,c) => inView(c.box) && !blocked(occupied,c.box) && !blocked(dotGrid,c.box,e.d.id);
+const place = (e,c) => {
+e.label.setAttribute('x',c.lx); e.label.setAttribute('y',c.ly); e.label.style.visibility='visible';
+addBox(occupied,c.box);
+};
+const deferred = [];
 for (const e of entries) {
-const h = 11*scale, gap = e.r+4, pad = 2;
-const candidates = [];
-// Nearby placements first; distant ones have a small leader line.
-for (const extra of [0, 13, 27, 44, 64]) {
-const d = gap+extra;
-for (const [lx,ly] of [[d,4*scale],[-d-e.w,4*scale],[-e.w/2,-d],[-e.w/2,d+h], [d,-d],[-d-e.w,-d],[d,d+h],[-d-e.w,d+h]]) {
-const box = [e.px+lx-pad,e.py+ly-h-pad,e.px+lx+e.w+pad,e.py+ly+3*scale+pad];
-candidates.push({lx,ly,box,extra});
+const main = primary(e);
+if (available(e,main)) place(e,main);
+else if (e.selected) {
+// The active pin can take a nearby position; its label is reserved before others.
+const options = [main,...(closeZoom ? alternatives(e) : [])];
+const free = options.find(c=>available(e,c));
+const safe = options.find(c=>inView(c.box) && !blocked(occupied,c.box));
+if (free || safe) place(e,free || safe);
+else if (!blocked(occupied,main.box)) place(e,main);
+} else if (closeZoom) deferred.push(e);
 }
+// Do not displace any successfully placed right-side label to make room.
+for (const e of deferred) {
+const free = alternatives(e).find(c=>available(e,c));
+if (free) place(e,free);
 }
-let chosen = candidates.find(c=>inView(c.box) && !blocked(occupied,c.box) && !blocked(dotGrid,c.box,e.d.id));
-if (!chosen && e.selected) chosen = candidates.find(c=>inView(c.box)) || candidates[0];
-if (!chosen) continue;
-e.label.setAttribute('x',chosen.lx); e.label.setAttribute('y',chosen.ly); e.label.style.visibility='visible';
-addBox(occupied,chosen.box);
-if (e.line && chosen.extra) {
-const tx = Math.max(chosen.lx, Math.min(0, chosen.lx+e.w));
-const ty = Math.max(chosen.ly-h/2, Math.min(0, chosen.ly));
-const len = Math.hypot(tx,ty) || 1;
-e.line.setAttribute('x1',tx/len*e.r); e.line.setAttribute('y1',ty/len*e.r);
-e.line.setAttribute('x2',tx); e.line.setAttribute('y2',ty); e.line.style.visibility='visible';
-}
-if (e.selected) e.node.parentNode.appendChild(e.node);
-}
+for (const e of entries) if (e.selected && e.label.style.visibility==='visible') e.node.parentNode.appendChild(e.node);
 }
 function pinAt(sx, sy) {
 if (!state.guides.pins) return null;
