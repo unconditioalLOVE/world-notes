@@ -706,7 +706,7 @@ input[readonly], textarea[readonly] {
 .pchip.compact.solid { flex: 0 0 34px; width: 34px; }
 .chips.compact .pchip svg, .pchip.compact svg { width: 100%; height: auto; aspect-ratio: 1; }
 .chips.compact .pchip span { display: none; }
-.border.has-memo { stroke: #68B5A3; stroke-width: 2.1; }      /* メモのある国：薄めミントで少し目立たせる */
+.border.has-memo { stroke: #45484B; stroke-width: 1.7; }      /* メモのある国：チャコールグレー */
 
 /* ---------- v8 ---------- */
 .lake { fill: var(--ocean); stroke: #b4c1cd; stroke-width: 0.6; vector-effect: non-scaling-stroke; }
@@ -1156,7 +1156,7 @@ input[readonly], textarea[readonly] {
 #app.quiz-map-mode #canvas-below, #app.quiz-map-mode #canvas-above, #app.quiz-map-mode #canvas-top,
 #app.quiz-map-mode #svg-pins, #app.quiz-map-mode #svg-guides, #app.quiz-map-mode #svg-lines .rivers,
 #app.quiz-map-mode #svg-lines .fills, #app.quiz-map-mode #svg-lines .fills-above, #app.quiz-map-mode #svg-base .climate { display: none !important; }
-#app.quiz-map-mode .border.has-memo { stroke: var(--border); stroke-width: 0.7; }
+#app.quiz-map-mode .memo-borders { display: none !important; }
 
 /* 下部メニュー：通常時も編集時と同じボタン寸法。狭い画面では横スクロール。 */
 #toolbar .tab { flex: 0 0 auto; min-width: 58px; padding-inline: 4px; }

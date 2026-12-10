@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const W = 1000;
-const BUILD = '2026-12-11-v109';
+const BUILD = '2026-12-11-v111';
 const KEY = 'world-notes-v4';
 const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
 const TAP_DIST = 8;
@@ -1273,6 +1273,7 @@ lw.append('g').attr('class', 'fills');
 lw.append('g').attr('class', 'borders')
 .selectAll('path').data(feats).join('path')
 .attr('class', 'border').attr('d', d => d._d);
+lw.append('g').attr('class', 'memo-borders');
 lw.append('g').attr('class', 'fills-above').attr('mask', 'url(#nolake)');
 lw.append('path').attr('class', 'hl hidden');
 const sg = projection([0, -76]);
@@ -1447,7 +1448,11 @@ c.pats.append('pattern').attr('id', id).attr('patternUnits', 'userSpaceOnUse')
 applyPatScale(true);
 }
 function renderMemoMarks() {
-svgLines.selectAll('.border').classed('has-memo', d => hasCountryNote(countryFor(d._key)));
+// Draw memo outlines after all regular country borders so shared borders stay uniform.
+const memoBorders = svgLines.select('.memo-borders');
+if (memoBorders.empty()) return;
+memoBorders.selectAll('path').data(feats.filter(d => hasCountryNote(countryFor(d._key))), d => d._key)
+.join('path').attr('class', 'border has-memo').attr('d', d => d._d);
 }
 function renderHighlight() {
 const hl = svgLines.select('.hl');
