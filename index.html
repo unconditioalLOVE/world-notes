@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>WORLD NOTES</title>
-  <link rel="stylesheet" href="style.css?v=111" />
+  <link rel="stylesheet" href="style.css?v=112" />
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 </head>
 <body>
@@ -55,6 +55,12 @@
         <select id="search-kind" aria-label="検索対象"><option value="all">すべて</option><option value="pin">ピン・ピンメモ</option><option value="country">国メモ</option><option value="text">テキスト</option></select><div id="global-search-results" aria-live="polite"></div>
       </section>
     </div>
+    <aside id="quick-layers" class="hidden edit-only" aria-label="サブレイヤーメニュー">
+      <button id="quick-layer-toggle" type="button" aria-controls="quick-layer-panel" aria-expanded="false" aria-label="サブレイヤーを開く"><svg viewBox="0 0 16 24" aria-hidden="true"><path d="M10 5L4 12L10 19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <section id="quick-layer-panel" class="hidden" aria-label="表示対象の描画レイヤー">
+        <header>レイヤー</header><div id="quick-layer-list"></div>
+      </section>
+    </aside>
     <div id="edit-badge" class="hidden"><i></i><span>編集中</span></div>
     <div id="work-layer-badge" class="hidden" aria-label="作業中のレイヤー"><strong id="active-layer-name"></strong></div>
     <div id="mode-hint" class="hidden"></div>
@@ -734,6 +740,6 @@
   <div id="stamp-backdrop" class="hidden"></div>
   <div id="stamp-menu" class="hidden" role="listbox" aria-label="スタンプ一覧"></div>
   <script src="firebase-config.js"></script>
-  <script src="app.js?v=111"></script>
+  <script src="app.js?v=112"></script>
 </body>
 </html>

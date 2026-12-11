@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const W = 1000;
-const BUILD = '2026-12-11-v111';
+const BUILD = '2026-12-11-v112';
 const KEY = 'world-notes-v4';
 const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
 const TAP_DIST = 8;
@@ -596,13 +596,20 @@ const folderColor = v => (/^#[0-9a-fA-F]{6}$/.test(v) ? v : null);
 const FOLDER_COLORS = ['#111111', '#d64545', '#e0861e', '#d4ad00', '#3a9a5b', '#2f7fb0', '#7a5bc0'];
 function folderById(id) { return (state.folders || []).find(f => f.id === id); }
 function layersInFolder(fid) { return state.layers.filter(l => l.folderId === fid); }
-function layerEffectivelyVisible(layer) {
+// Quick visibility is a local, temporary mask, never persisted as layer.visible.
+const quickHiddenByMode = { geo: new Set(), history: new Set() };
+const quickHidden = () => quickHiddenByMode[state.mode];
+let quickLayersOpen = false;
+function layerMainVisible(layer) {
 if (!layer || !layer.visible) return false;
 if (layer.folderId) {
 const f = folderById(layer.folderId);
 if (f && f.visible === false) return false;
 }
 return true;
+}
+function layerEffectivelyVisible(layer) {
+return layerMainVisible(layer) && !quickHidden().has(layer.id);
 }
 const MODE_FIELDS = ['pins', 'layers', 'folders', 'order', 'countries', 'guides', 'showRivers', 'showClimate', 'showAgriculture'];
 const MODE_RUNTIME = ['activeLayerId', 'selectedFolderId', 'undo', 'redo', 'sub', 'eraser'];
@@ -711,6 +718,7 @@ closeMemo(); closeAllPanels();
 save();
 modes[state.mode] = snapshotMode();
 setLegendZone(null);
+quickLayersOpen = false;
 state.mode = mode; Object.assign(state, modes[mode]);
 state.lassoKey = null;
 if (state.edit) state.tool = 'pin';
@@ -2167,9 +2175,13 @@ $('btn-undo').disabled = !state.undo.length;
 $('btn-redo').disabled = !state.redo.length;
 }
 function layerSelectable(l) { return !!l && (!l.folderId || folderById(l.folderId)?.open === true); }
+function editableLayer() {
+const l = activeLayer();
+return layerSelectable(l) && layerEffectivelyVisible(l) ? l : null;
+}
 function drawable() {
 const l = activeLayer();
-if (layerSelectable(l) && layerEffectivelyVisible(l)) return l;
+if (editableLayer()) return l;
 if (state.panel !== 'layer') { closeMemo(true); setPanel('layer'); }
 showToast(!layerSelectable(l) ? '表示中のファイルからレイヤーを選択してください' : 'レイヤーを表示してから編集してください');
 return null;
@@ -2451,10 +2463,10 @@ const q = measureText(t);
 const sx = x + m[0] * k, sy = y + m[1] * k;
 return { x0: sx - 8, y0: sy - 8, x1: sx + Math.max(q.w * k, 24) + 8, y1: sy + Math.max(q.h * k, 18) + 8 };
 }
-function textAt(sx, sy) {
+function textAt(sx, sy, onlyLayer = null) {
 for (let i = 0; i < state.layers.length; i++) {
 const layer = state.layers[i];
-if (!layerEffectivelyVisible(layer)) continue;
+if ((onlyLayer && layer !== onlyLayer) || !layerEffectivelyVisible(layer)) continue;
 for (let j = layer.texts.length - 1; j >= 0; j--) {
 const t = layer.texts[j]; if (!partVisible(layer,t)) continue; const r = textRect(t);
 let qx = sx, qy = sy;
@@ -2470,6 +2482,7 @@ if (qx >= r.x0 && qx <= r.x1 && qy >= r.y0 && qy <= r.y1) return { layer, t };
 return null;
 }
 function selectText(sel) {
+if (!sel || sel.layer !== editableLayer()) return;
 state.textSel = sel;
 $('te-input').value = sel.t.text;
 {
@@ -2600,7 +2613,10 @@ mv.addEventListener('pointerup', end);
 mv.addEventListener('pointercancel', end);
 }
 function textTap(sx, sy) {
-const hit = textAt(sx, sy);
+const layer = editableLayer(); if (!layer) return;
+const hit = textAt(sx, sy, layer);
+// A foreign text is not an empty spot: do not edit it or create over it.
+if (!hit && textAt(sx, sy)) { finalizeText(); return; }
 if (state.textSel) {
 if (hit && hit.t !== state.textSel.t) { finalizeText(); selectText(hit); }
 else if (!hit) finalizeText();
@@ -2692,7 +2708,13 @@ container.classList.add('panning');
 return;
 }
 if (state.edit && state.tool === 'draw') {
-if (!drawable()) { g = { type: 'none' }; return; }
+if (!editableLayer()) {
+// On touch, wait until the single-finger gesture ends. A second finger
+// replaces this pending gesture with pinch, without showing the warning.
+if (e.pointerType === 'touch') g = { type: 'need-layer' };
+else { drawable(); g = { type: 'none' }; }
+return;
+}
 const sub = state.sub;
 if (sub === 'pen' || (sub === 'eraser' && state.eraser === 'normal')) {
 if (startStroke(sx, sy)) { g = { type: 'stroke' }; if (sub === 'pen') $('app').classList.add('pen-working'); return; }
@@ -2779,7 +2801,8 @@ if (cg?.type === 'pinmove' && !cancelled) moveHeldPin(cg, pos(e));
 g = null;
 container.classList.remove('panning', 'pin-moving');
 if (!cg) return;
-if (cg.type === 'pinmove') finishPinMove(cg, cancelled);
+if (cg.type === 'need-layer') { if (!cancelled && !ptrs.size && state.edit && state.tool === 'draw' && !editableLayer()) drawable(); }
+else if (cg.type === 'pinmove') finishPinMove(cg, cancelled);
 else if (cg.type === 'stroke') { if (cancelled) { cur = null; redraw(); } else finishStroke(); }
 else if (cg.type === 'lasso') { if (cancelled) { lasso = null; redraw(); } else finishLasso(); }
 else if (cg.type === 'pan' && !cancelled && cg.tap && !cg.moved && Date.now() - cg.t < TAP_MS) handleTap(cg.sx, cg.sy);
@@ -2985,7 +3008,7 @@ $('app').classList.toggle('country-open', name === 'country');
 $('btn-layers').classList.toggle('active', name === 'layer');
 const bAcc = $('btn-account');
 if (bAcc) bAcc.classList.toggle('active', name === 'sync');
-if (name === 'layer') renderLayers();
+if (name === 'layer') renderLayers(); else renderQuickLayers();
 syncNavTabs();
 syncDock();
 }
@@ -6042,7 +6065,76 @@ const SYS_LAYERS = [
 { id: 'climate', name: '気候区分' },
 { id: 'agriculture', name: '農業区分' }
 ];
+function setQuickLayersOpen(on) {
+quickLayersOpen = !!on;
+renderQuickLayers();
+}
+function renderQuickLayers() {
+const root = $('quick-layers'), list = $('quick-layer-list'), toggle = $('quick-layer-toggle');
+if (!root || !list || !toggle) return;
+if (!state.edit) quickLayersOpen = false;
+root.classList.toggle('hidden', !state.edit);
+root.classList.toggle('expanded', quickLayersOpen);
+toggle.setAttribute('aria-expanded', String(quickLayersOpen));
+toggle.setAttribute('aria-label', quickLayersOpen ? 'サブレイヤーを閉じる' : 'サブレイヤーを開く');
+$('quick-layer-panel').classList.toggle('hidden', !quickLayersOpen);
+if (!quickLayersOpen || !state.edit) return;
+const scroll = list.scrollTop;
+const rows = state.layers.filter(layerMainVisible);
+list.replaceChildren();
+for (const layer of rows) {
+const row = document.createElement('div');
+const on = layerEffectivelyVisible(layer), active = state.activeLayerId === layer.id;
+row.className = 'quick-layer-row' + (active ? ' active' : '') + (on ? '' : ' off');
+row.dataset.id = layer.id;
+const eye = document.createElement('button'); eye.type = 'button'; eye.className = 'quick-layer-eye';
+eye.dataset.act = 'eye'; eye.innerHTML = on ? ICON.eye : ICON.eyeOff;
+eye.setAttribute('aria-label', layer.name + (on ? 'を一時非表示' : 'を表示'));
+eye.setAttribute('aria-pressed', String(on));
+const select = document.createElement('button'); select.type = 'button'; select.className = 'quick-layer-select'; select.dataset.act = 'select';
+select.setAttribute('aria-pressed', String(active));
+const name = document.createElement('strong'); name.textContent = layer.name; select.append(name);
+const folder = folderById(layer.folderId);
+if (folder) { const sub = document.createElement('small'); sub.textContent = folder.name; select.append(sub); }
+row.append(eye,select); list.append(row);
+}
+if (!rows.length) { const empty = document.createElement('p'); empty.className = 'quick-layer-empty'; empty.textContent = '表示中の描画レイヤーがありません'; list.append(empty); }
+list.scrollTop = scroll;
+}
+function chooseDrawingLayer(layer, fromQuick = false) {
+if (!state.edit || !layer || !state.layers.includes(layer)) return;
+if (fromQuick) {
+if (!layerMainVisible(layer)) return;
+const folder = folderById(layer.folderId);
+if (folder && !folder.open) { folder.open = true; saveSoon(); }
+}
+if (!layerSelectable(layer)) return;
+if (state.activeLayerId !== layer.id) { abortGesture(); finalizeText(); }
+state.selectedFolderId = null; state.activeLayerId = layer.id;
+if (state.panel === 'layer') renderLayers(); else updateActiveLayerBadge();
+}
+function refreshLayerVisibility() {
+invalidateStrokeCache(); renderFills(); renderNotes(); redraw();
+if (state.panel === 'layer') renderLayers(); else updateActiveLayerBadge();
+}
+$('quick-layer-toggle').addEventListener('click', () => { if (state.edit) setQuickLayersOpen(!quickLayersOpen); });
+$('quick-layer-list').addEventListener('click', e => {
+const btn = e.target.closest('button[data-act]'), row = btn?.closest('.quick-layer-row');
+if (!state.edit || !row) return;
+const layer = state.layers.find(l => l.id === row.dataset.id);
+if (!layerMainVisible(layer)) return;
+if (btn.dataset.act === 'select') { chooseDrawingLayer(layer, true); return; }
+if (btn.dataset.act !== 'eye') return;
+abortGesture();
+const hidden = quickHidden();
+if (hidden.has(layer.id)) hidden.delete(layer.id);
+else { if (state.textSel?.layer === layer) finalizeText(); hidden.add(layer.id); }
+refreshLayerVisibility();
+});
 function updateActiveLayerBadge() {
+// Guard against deletion, undo, move or visibility changes leaving a stale editor.
+if (state.textSel && state.textSel.layer !== editableLayer()) finalizeText();
+renderQuickLayers();
 const el = $('active-layer-name'), layer = activeLayer();
 const folder = layer?.folderId ? folderById(layer.folderId) : null;
 const label = layer ? (folder ? `${folder.name} / ${layer.name}` : layer.name) : (folderById(state.selectedFolderId)?.name || '');
@@ -6105,6 +6197,7 @@ div.className = 'layer-item'
 + (active ? ' active' : '')
 + (folderOn ? ' in-selected-folder' : '')
 + (layer.visible ? '' : ' off')
++ (layerMainVisible(layer) && quickHidden().has(layer.id) ? ' quick-muted' : '')
 + (depth ? ' in-folder' : '');
 div.dataset.id = layer.id;
 div.dataset.kind = 'layer';
@@ -6119,7 +6212,7 @@ const nFill = layerFillCount(layer);
 div.innerHTML = `
         <button class="eye ${layer.visible ? '' : 'off'}" data-act="eye" title="${layer.visible ? '非表示' : '表示'}" aria-label="表示切替">${layer.visible ? ICON.eye : ICON.eyeOff}</button>
         <div class="lbody">
-          <div class="lname-static layer-title">${esc(layer.name)}</div>
+          <div class="lname-static layer-title">${esc(layer.name)}${layerMainVisible(layer) && quickHidden().has(layer.id) ? ' <span class="quick-muted-label">一時非表示</span>' : ''}</div>
           <div class="lmeta">塗り <b>${nFill}</b> ${isHistory() ? '' : `・ スタンプ <b>${layer.stamps.length}</b> `}・ 文字 <b>${layer.texts.length}</b> ・ メモ <b>${layer.notes.length}</b></div>
         </div>
         <div class="lactions edit-only">
@@ -6184,7 +6277,8 @@ return {layers:state.layers.slice(), folders:state.folders.slice(), order:state.
   active:state.activeLayerId, selected:state.selectedFolderId};
 }
 function restoreLayerLayout(snap) {
-if (state.textSel && !snap.layers.includes(state.textSel.layer)) finalizeText();
+abortGesture();
+if (state.textSel && (!snap.layers.includes(state.textSel.layer) || state.textSel.layer.id !== snap.active)) finalizeText();
 state.layers=snap.layers.slice(); state.folders=snap.folders.slice(); state.order=snap.order.map(o=>({...o}));
 snap.membership.forEach(([l,id])=>{l.folderId=id;}); snap.open.forEach(([f,on])=>{f.open=on;});
 state.activeLayerId=snap.active; state.selectedFolderId=snap.selected;
@@ -6326,8 +6420,9 @@ if (kind === 'folder') {
 const folder = folderById(id);
 if (!folder) return;
 if (act === 'folder-eye') {
+abortGesture(); if (state.textSel?.layer.folderId === folder.id) finalizeText();
 folder.visible = folder.visible === false ? true : false;
-save(); renderLayers(); renderFills(); redraw(); renderNotes();
+save(); refreshLayerVisibility();
 return;
 }
 if (act === 'color' && state.edit) {
@@ -6372,9 +6467,11 @@ const layer = state.layers.find(l => l.id === id);
 if (!layer) return;
 if (act === 'merge' && state.edit) { mergeLayers(layer); return; }
 if (act === 'eye') {
+abortGesture(); if (state.textSel?.layer === layer) finalizeText();
+quickHidden().delete(layer.id);
 layer.visible = !layer.visible;
 if (layer.visible && layer.mergeParts) layer.mergeParts=layer.mergeParts.map(p=>({...p,visible:true}));
-save(); renderLayers(); renderFills(); redraw(); renderNotes();
+save(); refreshLayerVisibility();
 return;
 }
 if (act === 'del' && state.edit) {
@@ -6387,15 +6484,7 @@ if (state.activeLayerId === layer.id) state.activeLayerId = state.layers.find(la
 commitLayerLayout(before,'レイヤーの削除');
 return;
 }
-if (!act && state.edit) {
-if (!layerSelectable(layer)) return;
-state.selectedFolderId = null;
-if (state.activeLayerId !== layer.id) {
-finalizeText();
-state.activeLayerId = layer.id;
-}
-renderLayers();
-}
+if (!act && state.edit) chooseDrawingLayer(layer);
 });
 ['input', 'change'].forEach(type => $('layer-list').addEventListener(type, e => {
 if (!e.target.classList.contains('fcolor-input') || !state.edit) return;
