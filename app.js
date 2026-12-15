@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const W = 1000;
-const BUILD = '2026-12-11-v112';
+const BUILD = '2026-12-15-v114';
 const KEY = 'world-notes-v4';
 const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
 const TAP_DIST = 8;
@@ -461,7 +461,7 @@ k0: 1,
 undo: [],
 redo: [],
 showRivers: true,
-showClimate: false, showAgriculture: false
+showClimate: false, showAgriculture: false, showBorders: true
 };
 const $ = id => document.getElementById(id);
 const container = $('map-container');
@@ -528,6 +528,86 @@ let lakeFeats = [];
 let updateReady = null;
 let cur = null;
 let lasso = null;
+// Temporary viewing-only pin filter. Never included in saved/synced map data.
+const pinRegions = { geo: null, history: null };
+let pinRegionDraft = null, pinRegionStroke = null, pinRegionLastTap = null;
+const PIN_REGION_DOUBLE_MS = 350;
+const pinRegionActive = () => !state.edit && !st.quizPlaying && !st.quizMapOn && !state.pqId && pinRegions[state.mode] !== null;
+function pinInRegions(p, regions) {
+const m = projection([p.lon, p.lat]);
+return regions.some(poly => d3.polygonContains(poly, m) || poly.some((a,i) => {
+const b = poly[(i+1)%poly.length], dx=b[0]-a[0], dy=b[1]-a[1];
+const t=clamp(((m[0]-a[0])*dx+(m[1]-a[1])*dy)/(dx*dx+dy*dy || 1),0,1);
+return Math.hypot(m[0]-a[0]-t*dx,m[1]-a[1]-t*dy)<1e-7;
+}));
+}
+function pinRegionAllows(p) { return !pinRegionActive() || pinInRegions(p, pinRegions[state.mode]); }
+function pinDisplayAllows(p) { return pinRegionAllows(p) && (!!state.pqId || pinFilter==='all' || (pinFilter==='memo')===!!String(pinMemo(p)).trim()); }
+function positionPinRegions() {
+if (!pinRegionDraft) return;
+const {x,y,k}=state.transform;
+$('pin-region-world').setAttribute('transform',`translate(${x},${y}) scale(${k})`);
+}
+function renderPinRegions() {
+const root=d3.select('#pin-region-world');
+const shapes=pinRegionDraft ? pinRegionDraft.map(poly=>({poly,closed:true})) : [];
+if(pinRegionDraft && pinRegionStroke) shapes.push({poly:pinRegionStroke,closed:false});
+root.selectAll('path').data(shapes).join('path').attr('d',d=>d.poly.map((p,i)=>(i?'L':'M')+p[0]+','+p[1]).join(' ')+(d.closed?' Z':''));
+positionPinRegions();
+}
+function syncPinRegionUI() {
+const drawing=pinRegionDraft!==null, active=pinRegionActive();
+$('pin-region-bar').classList.toggle('hidden',!drawing);
+$('pin-region-overlay').classList.toggle('hidden',!drawing);
+container.classList.toggle('pin-region-drawing',drawing);
+$('view-pin').classList.toggle('pin-region-active',active || drawing);
+$('view-pin').title=drawing?'範囲選択中':active?'範囲表示中：ダブルタップで解除':'ダブルタップでピンの範囲選択';
+$('pin-region-count').textContent=drawing?`${pinRegionDraft.length} 範囲`:'';
+$('pin-region-undo').disabled=!drawing || !pinRegionDraft.length;
+$('pin-region-confirm').disabled=!drawing || !pinRegionDraft.length;
+renderPinRegions();
+}
+function cancelPinRegion() {
+if (!pinRegionDraft) return;
+pinRegionDraft=null; pinRegionStroke=null; pinRegionLastTap=null;
+if(g?.type==='pin-region') abortGesture();
+syncPinRegionUI(); syncDock();
+}
+function togglePinRegion() {
+if(state.edit || st.quizPlaying || st.quizMapOn || !dataReady) return;
+if(pinRegionDraft) { cancelPinRegion(); return; }
+if(pinRegions[state.mode]!==null) {
+ pinRegions[state.mode]=null; syncPinRegionUI(); renderPins(); showToast('ピンの範囲表示を解除しました'); return;
+}
+abortGesture(); closeMemo(); if(state.panel) setPanel(null);
+state.viewTarget='pin'; pinRegionDraft=[];
+updateUI(); syncPinRegionUI(); syncDock();
+}
+function confirmPinRegion() {
+if(!pinRegionDraft?.length) return;
+pinRegions[state.mode]=pinRegionDraft.slice();
+cancelPinRegion(); renderPins();
+showToast(`範囲内のピン ${visiblePins().filter(pinInCurrentRegion).length} 件`);
+}
+function pinInCurrentRegion(p) { return pinInRegions(p,pinRegions[state.mode] || []); }
+function startPinRegion(sx,sy) { pinRegionStroke=[toMap(sx,sy)]; renderPinRegions(); }
+function movePinRegion(sx,sy) {
+if(!pinRegionStroke) return;
+const p=toMap(sx,sy), last=pinRegionStroke[pinRegionStroke.length-1];
+if(dist(p,last)*state.transform.k>=2) { pinRegionStroke.push(p); renderPinRegions(); }
+}
+function finishPinRegion(cancelled,e) {
+if(!pinRegionStroke) return;
+if(!cancelled) movePinRegion(...pos(e));
+const poly=pinRegionStroke; pinRegionStroke=null;
+// Ignore accidental taps and tiny gestures, but allow self-crossing lassos.
+if(!cancelled && pinRegionDraft && poly.length>=3) {
+ const x=poly.map(p=>p[0]), y=poly.map(p=>p[1]), k=state.transform.k;
+ if((Math.max(...x)-Math.min(...x))*k>=6 && (Math.max(...y)-Math.min(...y))*k>=6) pinRegionDraft.push(poly);
+}
+syncPinRegionUI();
+}
+
 let lastPs = 0;
 let clipCache = null;
 const mcache = new WeakMap();
@@ -600,6 +680,22 @@ function layersInFolder(fid) { return state.layers.filter(l => l.folderId === fi
 const quickHiddenByMode = { geo: new Set(), history: new Set() };
 const quickHidden = () => quickHiddenByMode[state.mode];
 let quickLayersOpen = false;
+const quickFixedHiddenByMode = { geo: new Set(), history: new Set() };
+const quickFixedHidden = () => quickFixedHiddenByMode[state.mode];
+function fixedMainVisible(id) {
+  if (id === 'borders') return !isHistory() || state.showBorders !== false;
+  if (id === 'rivers') return state.showRivers;
+  if (id === 'climate') return state.showClimate;
+  if (id === 'agriculture') return !isHistory() && state.showAgriculture;
+  return !!state.guides[id];
+}
+function fixedVisible(id) { return fixedMainVisible(id) && !quickFixedHidden().has(id); }
+function applyBorderVisibility() {
+  const off = !fixedVisible('borders');
+  svgLines.select('.borders').classed('hidden', off);
+  svgLines.select('.memo-borders').classed('hidden', off);
+}
+
 function layerMainVisible(layer) {
 if (!layer || !layer.visible) return false;
 if (layer.folderId) {
@@ -611,7 +707,7 @@ return true;
 function layerEffectivelyVisible(layer) {
 return layerMainVisible(layer) && !quickHidden().has(layer.id);
 }
-const MODE_FIELDS = ['pins', 'layers', 'folders', 'order', 'countries', 'guides', 'showRivers', 'showClimate', 'showAgriculture'];
+const MODE_FIELDS = ['pins', 'layers', 'folders', 'order', 'countries', 'guides', 'showRivers', 'showClimate', 'showAgriculture', 'showBorders'];
 const MODE_RUNTIME = ['activeLayerId', 'selectedFolderId', 'undo', 'redo', 'sub', 'eraser'];
 const modes = { geo: null, history: null };
 const snapshotMode = () => Object.fromEntries([...MODE_FIELDS, ...MODE_RUNTIME].map(k => [k, state[k]]));
@@ -693,13 +789,13 @@ if (geo.pins.some(x => x.id === p.id)) p.id = 'P' + uid();
 geo.pins.push(p);
 }
 function notesPayload() {
-return { v: 6, ...modeData(geography()), history: modeData(history()) };
+return { v: 7, ...modeData(geography()), history: modeData(history()) };
 }
 function resetModeRuntime() {
 state.activeLayerId = null; state.selectedFolderId = null;
 state.undo = []; state.redo = []; state.sub = 'pen'; state.eraser = 'normal';
 state.guides = { equator: true, tropics: true, pins: true, graticule: false };
-state.showRivers = true; state.showClimate = false; state.showAgriculture = false;
+state.showRivers = true; state.showClimate = false; state.showAgriculture = false; state.showBorders = true;
 }
 function applyAllData(d) {
 const desired = state.mode;
@@ -707,12 +803,18 @@ state.mode = 'geo'; resetModeRuntime(); applyData(d); modes.geo = snapshotMode()
 state.mode = 'history'; resetModeRuntime();
 const h = d.history && typeof d.history === 'object' ? d.history : {};
 applyData({ ...h, rankings: undefined, layers: Array.isArray(h.layers) && h.layers.length ? h.layers : [{ ...blankLayer('メモ'), id: 'L-history-default' }] });
+// Old history notes inherited geography unless an explicit history entry existed.
+// Materialize that view once, keeping explicit overrides (including empty ones).
+if (!(d.v >= 7)) for (const [key, entry] of Object.entries(modes.geo.countries)) {
+  if (!Object.hasOwn(state.countries, key)) state.countries[key] = JSON.parse(JSON.stringify(entry));
+}
 modes.history = snapshotMode();
 modes.history.pins.filter(p => p.inGeo).forEach(p => promoteHistoryPin(p, modes.geo, modes.history));
 state.mode = desired; Object.assign(state, modes[desired]);
 }
 function switchMode(mode) {
 if (!['geo', 'history'].includes(mode) || mode === state.mode || sync.pulling) return;
+cancelPinRegion(); pinRegionLastTap=null;
 abortGesture(); finalizeText(); closeStampMenu(); endLayerDrag();
 closeMemo(); closeAllPanels();
 save();
@@ -729,9 +831,10 @@ function refreshModeMap() {
 invalidateStrokeCache();
 if (!dataReady) return;
 applyGuides();
-svgLines.select('.rivers').classed('off', !state.showRivers);
-svgBase.select('.climate').classed('off', !state.showClimate);
-svgBase.select('.agriculture').classed('off', !state.showAgriculture);
+svgLines.select('.rivers').classed('off', !fixedVisible('rivers'));
+svgBase.select('.climate').classed('off', !fixedVisible('climate'));
+svgBase.select('.agriculture').classed('off', !fixedVisible('agriculture'));
+applyBorderVisibility();
 updateAgricultureLegend();
 updateClimateLegend();
 renderFills(); renderMemoMarks(); renderHighlight(); renderPins(); renderNotes(); redraw();
@@ -740,7 +843,7 @@ let saved = null;
 const STATS_KEY = 'world-notes-stats-v1';
 const QUIZ_REVIEW_KEY = 'world-notes-quiz-review-v1';
 const modeSignature = m => [m.pins, m.layers, m.folders.map(({ open, ...f }) => f), m.order,
-m.countries, m.guides, m.showRivers, m.showClimate, m.showAgriculture];
+m.countries, m.guides, m.showRivers, m.showClimate, m.showAgriculture, m.showBorders];
 const signature = () => JSON.stringify([modeSignature(geography()), modeSignature(history()), state.rankings, state.stats, state.quizReview, state.quizMissCounts]);
 function fullPayload() { return {...notesPayload(), rankings: state.rankings, stats: state.stats, quizReview: state.quizReview || [], quizMissCounts: state.quizMissCounts || {}}; }
 function cleanQuizMissCounts(raw) {
@@ -834,7 +937,7 @@ else state.stats.v = 2;
 }
 if (ensureStatsV3()) seeded = true;
 saved = migrated ? null : signature();
-if (migrated || seeded) save();
+if (migrated || seeded || (Array.isArray(d.layers) && !(d.v >= 7))) save();
 if (fresh) { try { localStorage.setItem('wn-pristine', '1'); localStorage.setItem('wn-sync-dirty','0'); } catch { } }
 }
 function applyData(d) {
@@ -888,7 +991,8 @@ state.guides = { equator: d.guides.equator !== false, tropics: d.guides.tropics 
 state.activeLayerId = state.layers.some(l => l.id === state.activeLayerId) ? state.activeLayerId : state.layers[0].id;
 if (typeof d.showRivers === 'boolean') state.showRivers = d.showRivers;
 if (typeof d.showClimate === 'boolean') state.showClimate = d.showClimate;
-state.showAgriculture = d.showAgriculture === true;
+state.showAgriculture = !isHistory() && d.showAgriculture === true;
+state.showBorders = !isHistory() || d.showBorders !== false;
 if (state.showAgriculture) state.showClimate = false;
 state.folders = (Array.isArray(d.folders) ? d.folders : []).map(f => ({
 id: f.id || 'FD' + uid(), name: f.name || 'フォルダ', open: f.open !== false, visible: f.visible !== false,
@@ -1171,7 +1275,7 @@ const ZONE_RASTER_SIZE = 2048;
 let zoneRaster = null, zoneRasterIdle = null;
 function zoneRasterKind() {
 if (!dataReady || st.quizMapOn || legendZone) return null;
-const kind = state.showAgriculture ? 'agriculture' : state.showClimate ? 'climate' : null;
+const kind = fixedVisible('agriculture') ? 'agriculture' : fixedVisible('climate') ? 'climate' : null;
 if (!kind) return null;
 const root = svgBase.select('.'+kind).node();
 return root && !root.classList.contains('off') ? kind : null;
@@ -1245,7 +1349,7 @@ const bw = svgBase.append('g').attr('class', 'world');
 bw.append('g').attr('class', 'land')
 .selectAll('path').data(feats).join('path')
 .attr('class', 'country').attr('d', d => d._d);
-bw.append('g').attr('class', 'climate' + (state.showClimate ? '' : ' off'))
+bw.append('g').attr('class', 'climate' + (fixedVisible('climate') ? '' : ' off'))
 .append('g').attr('class','zone-vector').attr('clip-path','url(#agriculture-land-clip)')
 .selectAll('path').data(climateDrawPaths).join('path')
 .attr('class', 'climate-zone')
@@ -1255,7 +1359,7 @@ bw.append('g').attr('class', 'climate' + (state.showClimate ? '' : ' off'))
 // Clip both classification layers to the same projected land paths as the basemap.
 const agClip = defs.append('clipPath').attr('id','agriculture-land-clip').attr('clipPathUnits','userSpaceOnUse');
 agClip.selectAll('path').data(feats).join('path').attr('d',f=>f._d);
-bw.append('g').attr('class','agriculture'+(state.showAgriculture?'':' off'))
+bw.append('g').attr('class','agriculture'+(fixedVisible('agriculture')?'':' off'))
 .append('g').attr('class','zone-vector').attr('clip-path','url(#agriculture-land-clip)')
 .selectAll('path').data(agricultureDrawPaths).join('path').attr('class','agriculture-zone')
 .attr('d',f=>f._d).attr('fill',f=>f.color).attr('stroke','none');
@@ -1274,7 +1378,7 @@ const mk = ldefs.append('mask').attr('id', 'nolake').attr('maskUnits', 'userSpac
 mk.append('rect').attr('x', -50).attr('y', -50).attr('width', W + 100).attr('height', W + 100).attr('fill', '#fff');
 mk.append('g').attr('fill', '#000').selectAll('path').data(lakeFeats).join('path').attr('d', d => d._d);
 const lw = svgLines.append('g').attr('class', 'world');
-lw.append('g').attr('class', 'rivers' + (state.showRivers ? '' : ' off'))
+lw.append('g').attr('class', 'rivers' + (fixedVisible('rivers') ? '' : ' off'))
 .selectAll('path').data(riverFeats).join('path')
 .attr('class', 'river').attr('d', d => d._d);
 lw.append('g').attr('class', 'fills');
@@ -1282,6 +1386,7 @@ lw.append('g').attr('class', 'borders')
 .selectAll('path').data(feats).join('path')
 .attr('class', 'border').attr('d', d => d._d);
 lw.append('g').attr('class', 'memo-borders');
+applyBorderVisibility();
 lw.append('g').attr('class', 'fills-above').attr('mask', 'url(#nolake)');
 lw.append('path').attr('class', 'hl hidden');
 const sg = projection([0, -76]);
@@ -1319,10 +1424,11 @@ applyGuides();
 svgPins.selectAll('*').remove();
 svgPins.append('g').attr('class', 'notes');
 svgPins.append('g').attr('class', 'pins');
+applyGuides();
 }
 const CL_OPEN = 'wn-climate-legend-open';
 function legendLayerOn(kind) {
-return kind === 'climate' ? state.showClimate : state.showAgriculture;
+return fixedVisible(kind);
 }
 function renderLegendZoneOverlay() {
 if (!legendZone || st.quizMapOn || !dataReady) return;
@@ -1361,7 +1467,7 @@ function updateClimateLegend() {
 queueZoneRaster();
 const el = $('climate-legend');
 if (!el) return;
-el.classList.toggle('hidden', !state.showClimate);
+el.classList.toggle('hidden', !fixedVisible('climate'));
 syncLegendZone();
 if (!el.dataset.bound) {
 el.dataset.bound = '1';
@@ -1377,7 +1483,7 @@ try { localStorage.setItem(CL_OPEN, open ? '1' : '0'); } catch (_) { }
 }
 function updateAgricultureLegend() {
 const el = $('agriculture-legend'); if (!el) return;
-el.classList.toggle('hidden', !state.showAgriculture);
+el.classList.toggle('hidden', !fixedVisible('agriculture'));
 syncLegendZone();
 if (!el.dataset.bound) {
 el.dataset.bound = '1';
@@ -1389,11 +1495,11 @@ $('ag-toggle').addEventListener('click',()=>{const open=!el.classList.contains('
 }
 }
 function applyGuides() {
-svgGuides.select('.grp-eq').classed('guide-off', !state.guides.equator);
-svgGuides.select('.grp-tr').classed('guide-off', !state.guides.tropics);
-svgGuides.select('.grp-lat').classed('guide-off', !state.guides.graticule);
-svgGuides.select('.grp-lon').classed('guide-off', !state.guides.graticule);
-svgPins.select('g.pins').classed('guide-off', !state.guides.pins);
+svgGuides.select('.grp-eq').classed('guide-off', !fixedVisible('equator'));
+svgGuides.select('.grp-tr').classed('guide-off', !fixedVisible('tropics'));
+svgGuides.select('.grp-lat').classed('guide-off', !fixedVisible('graticule'));
+svgGuides.select('.grp-lon').classed('guide-off', !fixedVisible('graticule'));
+svgPins.select('g.pins').classed('guide-off', !fixedVisible('pins'));
 }
 const polyD = m => 'M' + m.map(p => p[0].toFixed(2) + ',' + p[1].toFixed(2)).join('L') + 'Z';
 const clipId = key => 'clip-' + key.replace(/[^A-Za-z0-9_-]/g, '_');
@@ -1483,7 +1589,7 @@ return out;
 function renderPins() {
 const root = svgPins.select('g.pins');
 if (root.empty()) return;
-const sel = root.selectAll('g.pin').data(visiblePins().filter(p=>pinFilter==='all'||(pinFilter==='memo')===!!String(pinMemo(p)).trim()), d => d.id);
+const sel = root.selectAll('g.pin').data(visiblePins().filter(pinDisplayAllows), d => d.id);
 sel.exit().remove();
 const all = sel.enter().append('g').merge(sel);
 all.attr('class', d => `pin kind-${pinKind(d) || 'normal'}${pinHasLargest(d) ? ' attr-largest' : ''}${pinHasPrimate(d) ? ' attr-primate' : ''}${state.pqId && d.id === state.pqId ? ' pq-target' : ''}${String(pinMemo(d)).trim() ? ' has-pin-memo' : ''}`);
@@ -1500,6 +1606,7 @@ if (pinTitle(d)) g.append('text').attr('class', 'lbl').attr('x', 11).attr('y', 4
 positionPins();
 }
 function positionPins(fast = false) {
+positionPinRegions();
 const root = svgPins.select('g.pins');
 if (root.empty()) return;
 const { x, y, k } = state.transform;
@@ -1544,7 +1651,8 @@ const occupied = new Map(), dotGrid = new Map();
 dots.forEach(b=>addBox(dotGrid,b));
 // At world/regional scale keep the original right-side labels and suppress
 // collisions. At close city scale only, try short alternatives for hidden names.
-const closeZoom = k / state.k0 >= 12;
+const showQuizNames = isHistory() && !!state.pqId && st.pqRevealed;
+const closeZoom = k / state.k0 >= 12 || showQuizNames;
 const inView = b => b[0]>=2 && b[1]>=2 && b[2]<=sw-2 && b[3]<=sh-2;
 const candidate = (e,lx,ly) => ({lx,ly,box:[e.px+lx-2,e.py+ly-13*scale,e.px+lx+e.w+2,e.py+ly+5*scale]});
 const primary = e => candidate(e,11*scale,4);
@@ -1574,14 +1682,16 @@ else if (!blocked(occupied,main.box)) place(e,main);
 for (const e of deferred) {
 const free = alternatives(e).find(c=>available(e,c));
 if (free) place(e,free);
+else if (showQuizNames) place(e, [primary(e), ...alternatives(e)].find(c=>inView(c.box)) || primary(e));
 }
 for (const e of entries) if (e.selected && e.label.style.visibility==='visible') e.node.parentNode.appendChild(e.node);
 }
 function pinAt(sx, sy) {
-if (!state.guides.pins) return null;
+if (!fixedVisible('pins')) return null;
 const { x, y, k } = state.transform;
 let best = null, bd = PIN_HIT;
 visiblePins().forEach(p => {
+if (!state.edit && !pinDisplayAllows(p)) return;
 const m = projection([p.lon, p.lat]);
 const d = Math.hypot(x + m[0] * k - sx, y + m[1] * k - sy);
 if (d < bd) { bd = d; best = p; }
@@ -2420,7 +2530,7 @@ if (hit.length) { perform(A.removeFills(layer, hit)); return true; }
 return false;
 }
 function erasePinsAt(sx, sy) {
-if (!state.guides.pins) return;
+if (!fixedVisible('pins')) return;
 const { x, y, k } = state.transform;
 const hit = visiblePins().filter(p => {
 if (isHistory() && isReflected(p)) return false;
@@ -2634,6 +2744,7 @@ return [e.clientX - r.left, e.clientY - r.top];
 }
 function abortGesture() {
 $('app').classList.remove('pen-working');
+if(pinRegionStroke) { pinRegionStroke=null; renderPinRegions(); }
 if (cur || lasso) { cur = null; lasso = null; redraw(); }
 const moving = g?.type === 'pinmove';
 clearTimeout(g?.holdTimer);
@@ -2645,7 +2756,7 @@ function armPinMove(pin, pid) {
 const pending = g;
 pending.holdTimer = setTimeout(() => {
 if (g !== pending || pending.moved || ptrs.size !== 1 || !ptrs.has(pid) ||
-!state.edit || state.tool !== 'pin' || !state.guides.pins || !visiblePins().includes(pin)) return;
+!state.edit || state.tool !== 'pin' || !fixedVisible('pins') || !visiblePins().includes(pin)) return;
 const p = ptrs.get(pid);
 const m = projection([pin.lon, pin.lat]);
 const start = toMap(p[0], p[1]);
@@ -2707,6 +2818,7 @@ g.moved = true;
 container.classList.add('panning');
 return;
 }
+if (pinRegionDraft) { startPinRegion(sx,sy); g={type:'pin-region'}; return; }
 if (state.edit && state.tool === 'draw') {
 if (!editableLayer()) {
 // On touch, wait until the single-finger gesture ends. A second finger
@@ -2758,6 +2870,8 @@ const q = pos(ev);
 moveStroke(q[0], q[1]);
 if (cur && cur.type === 'eraser') eraseLassoAt(q[0], q[1]);
 });
+} else if (g.type === 'pin-region') {
+movePinRegion(p[0],p[1]);
 } else if (g.type === 'lasso') {
 moveLasso(p[0], p[1]);
 } else if (g.type === 'serase') {
@@ -2804,6 +2918,7 @@ if (!cg) return;
 if (cg.type === 'need-layer') { if (!cancelled && !ptrs.size && state.edit && state.tool === 'draw' && !editableLayer()) drawable(); }
 else if (cg.type === 'pinmove') finishPinMove(cg, cancelled);
 else if (cg.type === 'stroke') { if (cancelled) { cur = null; redraw(); } else finishStroke(); }
+else if (cg.type === 'pin-region') finishPinRegion(cancelled,e);
 else if (cg.type === 'lasso') { if (cancelled) { lasso = null; redraw(); } else finishLasso(); }
 else if (cg.type === 'pan' && !cancelled && cg.tap && !cg.moved && Date.now() - cg.t < TAP_MS) handleTap(cg.sx, cg.sy);
 }
@@ -2844,7 +2959,7 @@ container.addEventListener('gesturestart',e=>e.preventDefault(),{passive:false})
 container.addEventListener('gesturechange',e=>e.preventDefault(),{passive:false});
 container.addEventListener('wheel', e => {
 e.preventDefault();
-if (g?.type === 'pinmove' || g?.holdTimer) abortGesture();
+if (g?.type === 'pinmove' || g?.holdTimer || g?.type==='pin-region') abortGesture();
 const [sx, sy] = pos(e);
 const dy = e.deltaY * (e.deltaMode === 1 ? 16 : 1);
 zoomBy(sx, sy, Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0018)));
@@ -2885,7 +3000,7 @@ else if (sub === 'stamp') { if (lassoActive()) { if (needTarget()) pickTarget(sx
 }
 }
 function placePin(sx, sy) {
-if (!state.guides.pins) { showToast('ピンレイヤーが非表示です（レイヤーから表示できます）'); return; }
+if (!fixedVisible('pins')) { showToast('ピンレイヤーが非表示です（レイヤーから表示できます）'); return; }
 const ll = projection.invert(toMap(sx, sy));
 if (!ll || Math.abs(ll[1]) > 85) return;
 const pin = { id: 'P' + uid(), lon: round4(ll[0]), lat: round4(ll[1]), title: '', memo: '', kind: 'normal' };
@@ -2982,6 +3097,7 @@ renderHighlight();
 }
 function setPanel(name) {
 if (isHistory() && name === 'stats') return;
+if(name) { cancelPinRegion(); pinRegionLastTap=null; }
 if (st && st.quizPlaying && name !== 'quiz') {
 try { clearQuizMapMode(); } catch (_) { }
 st.zoneQuiz = null;
@@ -3013,6 +3129,7 @@ syncNavTabs();
 syncDock();
 }
 function syncNavTabs() {
+syncPinRegionUI();
 const extra = state.panel === 'stats' || state.panel === 'quiz';
 $('view-pin').classList.toggle('active', !extra && state.viewTarget === 'pin');
 $('view-country').classList.toggle('active', !extra && state.viewTarget === 'country');
@@ -3136,17 +3253,12 @@ return out;
 const cvHasContent = b => b.type !== 'memo' || !!b.text.trim();
 function hasCountryNote(e) { return !!(e && e.blocks && e.blocks.some(cvHasContent)); }
 function countryFor(key) {
-return state.countries[key] || (isHistory() ? geography().countries[key] : undefined);
+return state.countries[key];
 }
 function cvEntry(create) {
 const key = state.selectedCountryKey;
 if (!key) return null;
 let e = state.countries[key];
-if (!e && isHistory()) {
-const g = geography().countries[key];
-if (g && state.edit) e = state.countries[key] = { own: true, blocks: JSON.parse(JSON.stringify(g.blocks || [])) };
-else if (g) return g;
-}
 if (!e && create) e = state.countries[key] = isHistory() ? { own: true, blocks: [] } : {};
 return e || null;
 }
@@ -3156,9 +3268,7 @@ function countryUndoSnapshot(key) {
 const entry = state.countries[key];
 if (!entry) return null;
 const blocks = (entry.blocks || []).filter(cvHasContent);
-const inherited = isHistory() ? geography().countries[key] : null;
-if (inherited && JSON.stringify(blocks) === JSON.stringify(inherited.blocks || [])) return null;
-if (!blocks.length && !(isHistory() && entry.own && inherited)) return null;
+if (!blocks.length) return null;
 return JSON.parse(JSON.stringify({ ...entry, blocks }));
 }
 function cvCommit() {
@@ -3179,16 +3289,6 @@ function cvPrune() {
 const key = state.selectedCountryKey, e = key && state.countries[key];
 if (!e) return;
 const all = e.blocks || [], keep = all.filter(cvHasContent);
-if (isHistory()) {
-const g = geography().countries[key];
-if (g && keep.length && JSON.stringify(keep) === JSON.stringify(g.blocks)) {
-delete state.countries[key]; renderMemoMarks(); saveSoon(); return;
-}
-if (!keep.length && g) {
-if (e.own && !all.length) return;
-state.countries[key] = { own: true, blocks: [] }; renderMemoMarks(); saveSoon(); return;
-}
-}
 if (keep.length && keep.length === all.length) return;
 if (keep.length) e.blocks = keep; else delete state.countries[key];
 renderMemoMarks(); saveSoon();
@@ -5381,7 +5481,7 @@ setPanel(null);
 updateUI();
 }
 function setQuizPlaying(on) {
-if (on) setLegendZone(null);
+if (on) { cancelPinRegion(); pinRegionLastTap=null; setLegendZone(null); }
 st.quizPlaying = !!on;
 const app = document.getElementById('app');
 if (app) {
@@ -5396,6 +5496,7 @@ if (!on) {
 $('quiz-float')?.classList.add('hidden');
 }
 if (typeof syncDock === 'function') syncDock();
+if(dataReady) { syncPinRegionUI(); renderPins(); }
 }
 function startQuiz(reviewOnly) {
 st.qPool = quizCandidates(!!reviewOnly);
@@ -5656,12 +5757,12 @@ const guides = document.getElementById('svg-guides');
 if (guides) guides.style.display = '';
 svgLines.select('.fills').style('display', null);
 svgLines.select('.fills-above').style('display', null);
-svgBase.select('.climate').classed('off', !state.showClimate);
-svgBase.select('.agriculture').classed('off', !state.showAgriculture);
+svgBase.select('.climate').classed('off', !fixedVisible('climate'));
+svgBase.select('.agriculture').classed('off', !fixedVisible('agriculture'));
 clearZoneQuizOverlay();
 queueZoneRaster();
 updateAgricultureLegend();
-svgLines.select('.rivers').classed('off', !state.showRivers);
+svgLines.select('.rivers').classed('off', !fixedVisible('rivers'));
 svgBase.selectAll('path.country')
 .classed('quiz-rank', false)
 .style('fill', null);
@@ -5736,7 +5837,7 @@ st.pinQuiz = false; state.pqId = null;
 const app = $('app');
 if (app) app.classList.remove('pq-playing', 'pq-revealed');
 $('pq-float')?.classList.add('hidden');
-if (was && dataReady) { svgLines.select('.rivers').classed('off', !state.showRivers); renderPins(); }
+if (was && dataReady) { applyGuides(); svgLines.select('.rivers').classed('off', !fixedVisible('rivers')); renderPins(); }
 }
 function openPinQuizPanel() {
 resetMemoQuizViews();
@@ -5774,6 +5875,7 @@ $('quiz-panel')?.classList.add('hidden');
 $('pq-float')?.classList.remove('hidden');
 $('app').classList.remove('panel-open');
 $('app').classList.add('pq-playing');
+svgPins.select('g.pins').classed('guide-off', false);
 svgLines.select('.rivers').classed('off', false);
 state.panel = 'quiz';
 syncDock();
@@ -5811,6 +5913,8 @@ const p = visiblePins().find(x => x.id === state.pqId);
 if (!p) return;
 st.pqRevealed = true;
 $('app').classList.add('pq-revealed');
+svgPins.selectAll('.pin .lbl').each(function () { this._widthSig = null; });
+positionPins();
 $('pq-answer-name').textContent = pinTitle(p);
 const memo = pinMemo(p);
 $('pq-answer-memo').textContent = memo;
@@ -5840,11 +5944,12 @@ if (!terms.length) { results.textContent = '検索語を入力してください
 const matches = v => terms.every(t => norm(v).includes(t));
 const groups = [[], [], [], []];
 for (const p of visiblePins()) {
+if (!pinRegionAllows(p)) continue;
 const title = pinTitle(p) || '（無題）', memo = pinMemo(p);
 if (matches(pinTitle(p))) groups[0].push({title, text: memo, p});
 if (matches(memo)) groups[1].push({title, text: memo, p});
 }
-const keys = new Set([...Object.keys(state.countries), ...(isHistory() ? Object.keys(geography().countries) : [])]);
+const keys = new Set(Object.keys(state.countries));
 for (const key of keys) {
 const f = byKey.get(key); if (!f) continue;
 const texts = (countryFor(key)?.blocks || []).filter(b => b.type === 'memo' && matches(b.text)).map(b => b.text);
@@ -5861,7 +5966,7 @@ const title = document.createElement('strong'); title.textContent = item.title; 
 if (item.text) { const detail = document.createElement('span'); detail.textContent = item.text; b.append(detail); }
 b.onclick = () => {
 close();
-if (item.p) { state.guides.pins = true; openPin(item.p); }
+if (item.p) { state.guides.pins = true; quickFixedHidden().delete('pins'); applyGuides(); renderQuickLayers(); openPin(item.p); }
 else if(item.f) openCountry(item.f); else { closeMemo(); setPanel(null); }
 requestAnimationFrame(() => {
 const m = item.p ? projection([item.p.lon,item.p.lat]) : item.t ? projection([item.t.lon,item.t.lat]) : labelPoint(item.f);
@@ -5889,10 +5994,10 @@ const reflected = other.pins.includes(p), text = reflected ? p[hist ? 'h' : 'g']
 const name = String(text?.title ?? p.title ?? '').trim(), memo = String(text?.memo ?? p.memo ?? '').trim();
 if (name && memo) out.push({ key: `memo:${mode}:pin:${p.id}`, name, memo, kind: '都市', mode, pin:p });
 }
-const keys = new Set([...Object.keys(own.countries || {}), ...(hist ? Object.keys(other.countries || {}) : [])]);
+const keys = new Set(Object.keys(own.countries || {}));
 for (const key of keys) {
 if (!byKey.has(key)) continue;
-const entry = own.countries[key] || (hist ? other.countries[key] : undefined);
+const entry = own.countries[key];
 const memo = (entry?.blocks || []).filter(b => b.type === 'memo' && String(b.text || '').trim()).map(b => b.text.trim()).join('\n\n');
 const blocks = (entry?.blocks || []).filter(cvHasContent).slice().sort((a,b)=>a.y-b.y || a.x-b.x);
 if (blocks.length) out.push({ key: `memo:${mode}:country:${key}`, name: countryNameByKey(key), memo, blocks, countryKey:key, kind: '国', mode });
@@ -6065,6 +6170,16 @@ const SYS_LAYERS = [
 { id: 'climate', name: '気候区分' },
 { id: 'agriculture', name: '農業区分' }
 ];
+function systemLayers() { return isHistory() ? SYS_LAYERS.map(l => l.id === 'agriculture' ? {id:'borders', name:'国境'} : l) : SYS_LAYERS; }
+function refreshFixedLayers() {
+  applyGuides(); applyBorderVisibility();
+  svgLines.select('.rivers').classed('off', !fixedVisible('rivers'));
+  svgBase.select('.climate').classed('off', !fixedVisible('climate'));
+  svgBase.select('.agriculture').classed('off', !fixedVisible('agriculture'));
+  updateAgricultureLegend(); updateClimateLegend();
+  if (!fixedVisible('pins') && state.panel === 'pin') closeMemo();
+  if (state.panel === 'layer') renderLayers(); else renderQuickLayers();
+}
 function setQuickLayersOpen(on) {
 quickLayersOpen = !!on;
 renderQuickLayers();
@@ -6072,33 +6187,39 @@ renderQuickLayers();
 function renderQuickLayers() {
 const root = $('quick-layers'), list = $('quick-layer-list'), toggle = $('quick-layer-toggle');
 if (!root || !list || !toggle) return;
-if (!state.edit) quickLayersOpen = false;
-root.classList.toggle('hidden', !state.edit);
+const rows = state.layers.filter(layerMainVisible);
+const fixed = systemLayers().filter(l => fixedMainVisible(l.id));
+const hasRows = !!(rows.length || fixed.length);
+if (!hasRows) quickLayersOpen = false;
+root.classList.toggle('hidden', !hasRows);
 root.classList.toggle('expanded', quickLayersOpen);
 toggle.setAttribute('aria-expanded', String(quickLayersOpen));
 toggle.setAttribute('aria-label', quickLayersOpen ? 'サブレイヤーを閉じる' : 'サブレイヤーを開く');
 $('quick-layer-panel').classList.toggle('hidden', !quickLayersOpen);
-if (!quickLayersOpen || !state.edit) return;
+if (!quickLayersOpen) return;
 const scroll = list.scrollTop;
-const rows = state.layers.filter(layerMainVisible);
 list.replaceChildren();
-for (const layer of rows) {
-const row = document.createElement('div');
-const on = layerEffectivelyVisible(layer), active = state.activeLayerId === layer.id;
-row.className = 'quick-layer-row' + (active ? ' active' : '') + (on ? '' : ' off');
-row.dataset.id = layer.id;
-const eye = document.createElement('button'); eye.type = 'button'; eye.className = 'quick-layer-eye';
-eye.dataset.act = 'eye'; eye.innerHTML = on ? ICON.eye : ICON.eyeOff;
-eye.setAttribute('aria-label', layer.name + (on ? 'を一時非表示' : 'を表示'));
-eye.setAttribute('aria-pressed', String(on));
-const select = document.createElement('button'); select.type = 'button'; select.className = 'quick-layer-select'; select.dataset.act = 'select';
-select.setAttribute('aria-pressed', String(active));
-const name = document.createElement('strong'); name.textContent = layer.name; select.append(name);
-const folder = folderById(layer.folderId);
-if (folder) { const sub = document.createElement('small'); sub.textContent = folder.name; select.append(sub); }
-row.append(eye,select); list.append(row);
+function section(name) { const el = document.createElement('div'); el.className = 'quick-layer-section'; el.textContent = name; list.append(el); }
+function addRow(layer, isFixed) {
+  const row = document.createElement('div');
+  const on = isFixed ? fixedVisible(layer.id) : layerEffectivelyVisible(layer);
+  const active = !isFixed && state.edit && state.activeLayerId === layer.id;
+  row.className = 'quick-layer-row' + (active ? ' active' : '') + (on ? '' : ' off');
+  row.dataset.id = layer.id; row.dataset.kind = isFixed ? 'fixed' : 'drawing';
+  const eye = document.createElement('button'); eye.type = 'button'; eye.className = 'quick-layer-eye';
+  eye.dataset.act = 'eye'; eye.innerHTML = on ? ICON.eye : ICON.eyeOff;
+  eye.setAttribute('aria-label', layer.name + (on ? 'を一時非表示' : 'を表示'));
+  eye.setAttribute('aria-pressed', String(on));
+  const selectable = !isFixed && state.edit;
+  const select = document.createElement(selectable ? 'button' : 'div'); select.className = 'quick-layer-select';
+  if (selectable) { select.type = 'button'; select.dataset.act = 'select'; select.setAttribute('aria-pressed', String(active)); }
+  const name = document.createElement('strong'); name.textContent = layer.name; select.append(name);
+  const folder = !isFixed && folderById(layer.folderId);
+  if (folder) { const sub = document.createElement('small'); sub.textContent = folder.name; select.append(sub); }
+  row.append(eye,select); list.append(row);
 }
-if (!rows.length) { const empty = document.createElement('p'); empty.className = 'quick-layer-empty'; empty.textContent = '表示中の描画レイヤーがありません'; list.append(empty); }
+if (fixed.length) { section('固定レイヤー'); fixed.forEach(l => addRow(l, true)); }
+if (rows.length) { section('描画レイヤー'); rows.forEach(l => addRow(l, false)); }
 list.scrollTop = scroll;
 }
 function chooseDrawingLayer(layer, fromQuick = false) {
@@ -6117,10 +6238,18 @@ function refreshLayerVisibility() {
 invalidateStrokeCache(); renderFills(); renderNotes(); redraw();
 if (state.panel === 'layer') renderLayers(); else updateActiveLayerBadge();
 }
-$('quick-layer-toggle').addEventListener('click', () => { if (state.edit) setQuickLayersOpen(!quickLayersOpen); });
+$('quick-layer-toggle').addEventListener('click', () => setQuickLayersOpen(!quickLayersOpen));
 $('quick-layer-list').addEventListener('click', e => {
 const btn = e.target.closest('button[data-act]'), row = btn?.closest('.quick-layer-row');
-if (!state.edit || !row) return;
+if (!row || !btn) return;
+if (row.dataset.kind === 'fixed') {
+  const id = row.dataset.id;
+  if (!fixedMainVisible(id) || btn.dataset.act !== 'eye') return;
+  abortGesture();
+  const mask = quickFixedHidden();
+  if (mask.has(id)) mask.delete(id); else mask.add(id);
+  refreshFixedLayers(); return;
+}
 const layer = state.layers.find(l => l.id === row.dataset.id);
 if (!layerMainVisible(layer)) return;
 if (btn.dataset.act === 'select') { chooseDrawingLayer(layer, true); return; }
@@ -6159,13 +6288,11 @@ ensureOrder();
 const list = $('layer-list');
 list.innerHTML = '';
 const sysGrid=document.createElement('div'); sysGrid.className='sys-layer-grid'; list.appendChild(sysGrid);
-SYS_LAYERS.forEach(sl => {
-const on = sl.id === 'rivers' ? state.showRivers
-: sl.id === 'climate' ? state.showClimate
-: sl.id === 'agriculture' ? state.showAgriculture
-: state.guides[sl.id];
+systemLayers().forEach(sl => {
+const on = fixedMainVisible(sl.id);
+const muted = on && !fixedVisible(sl.id);
 const div = document.createElement('div');
-div.className = 'layer-item sys' + (on ? '' : ' off');
+div.className = 'layer-item sys' + (on ? '' : ' off') + (muted ? ' quick-muted' : '');
 div.dataset.sys = sl.id;
 let meta = '';
 if (sl.id === 'pins') meta = `ピン <b>${visiblePins().length}</b> 件`;
@@ -6178,7 +6305,7 @@ meta = CLIMATE_LEGEND.map(g =>
 }
 div.innerHTML = `
         <button class="eye ${on ? '' : 'off'}" data-act="sys-eye" title="${on ? '非表示' : '表示'}" aria-label="表示切替">${on ? ICON.eye : ICON.eyeOff}</button>
-        <div class="lbody"><div class="lname-static" style="font-weight:600">${esc(sl.name)}</div>${meta ? `<div class="lmeta clim-legend">${meta}</div>` : ''}</div>`;
+        <div class="lbody"><div class="lname-static" style="font-weight:600">${esc(sl.name)}${muted ? ' <span class="quick-muted-label">一時非表示</span>' : ''}</div>${meta ? `<div class="lmeta clim-legend">${meta}</div>` : ''}</div>`;
 sysGrid.appendChild(div);
 });
 const sep = document.createElement('div');
@@ -6379,27 +6506,20 @@ if (!item) return;
 if (item.dataset.sys) {
 if (e.target.closest('button') || e.target.closest('.lbody') || window.matchMedia('(max-width: 600px)').matches) {
 const sid = item.dataset.sys;
-if (sid === 'rivers') {
-state.showRivers = !state.showRivers;
-svgLines.select('.rivers').classed('off', !state.showRivers);
-} else if (sid === 'climate') {
-state.showClimate = !state.showClimate;
-if (state.showClimate) state.showAgriculture = false;
-svgBase.select('.climate').classed('off', !state.showClimate);
-svgBase.select('.agriculture').classed('off', !state.showAgriculture);
-updateAgricultureLegend(); updateClimateLegend();
+const mask = quickFixedHidden();
+mask.delete(sid);
+if (sid === 'borders') state.showBorders = !state.showBorders;
+else if (sid === 'rivers') state.showRivers = !state.showRivers;
+else if (sid === 'climate') {
+  state.showClimate = !state.showClimate;
+  if (state.showClimate) { state.showAgriculture = false; mask.delete('agriculture'); }
 } else if (sid === 'agriculture') {
-if (!agricultureFeats.length && dataReady) { showToast('農業区分データを読み込めませんでした'); return; }
-state.showAgriculture = !state.showAgriculture;
-if (state.showAgriculture) state.showClimate = false;
-svgBase.select('.climate').classed('off', !state.showClimate);
-svgBase.select('.agriculture').classed('off', !state.showAgriculture);
-updateAgricultureLegend(); updateClimateLegend();
-} else {
-state.guides[sid] = !state.guides[sid];
-applyGuides();
-if (sid === 'pins' && !state.guides.pins && state.panel === 'pin') closeMemo();
-}
+  if (isHistory()) return;
+  if (!agricultureFeats.length && dataReady) { showToast('農業区分データを読み込めませんでした'); return; }
+  state.showAgriculture = !state.showAgriculture;
+  if (state.showAgriculture) { state.showClimate = false; mask.delete('climate'); }
+} else state.guides[sid] = !state.guides[sid];
+refreshFixedLayers();
 save(); renderLayers();
 }
 return;
@@ -7102,6 +7222,7 @@ document.documentElement.style.setProperty('--layer-h', '0px');
 }
 function setEdit(on) {
 if (state.edit === on) return;
+cancelPinRegion(); pinRegionLastTap=null;
 abortGesture();
 finalizeText();
 if (state.edit) save();
@@ -7121,6 +7242,7 @@ updateUI();
 renderHighlight();
 if (state.panel === 'layer') renderLayers();
 if (state.panel === 'stats') renderStats();
+renderPins();
 if (!on) applyUpdate();
 }
 function setSub(sub) {
@@ -7148,8 +7270,27 @@ const extra = state.panel === 'stats' || state.panel === 'quiz';
 if (extra) setPanel(null);
 if (state.viewTarget !== target) { closeMemo(); state.viewTarget = target; updateUI(); }
 };
-$('view-pin').onclick = viewTab('pin');
-$('view-country').onclick = viewTab('country');
+$('view-pin').onclick = e => {
+if(state.edit || st.quizPlaying || st.quizMapOn) return;
+const now=performance.now();
+if(e.detail!==0 && pinRegionLastTap!==null && now-pinRegionLastTap<=PIN_REGION_DOUBLE_MS) {
+ pinRegionLastTap=null; togglePinRegion(); return;
+}
+viewTab('pin')(); pinRegionLastTap=e.detail===0?null:now;
+};
+$('view-country').onclick = () => { cancelPinRegion(); pinRegionLastTap=null; viewTab('country')(); };
+$('pin-region-undo').onclick=()=>{if(pinRegionDraft?.length){abortGesture(); pinRegionDraft.pop(); syncPinRegionUI();}};
+$('pin-region-cancel').onclick=cancelPinRegion;
+$('pin-region-confirm').onclick=confirmPinRegion;
+// Reopening the app, including a resumed mobile web app, restores normal viewing.
+function resetPinRegions() {
+ const changed=pinRegionDraft!==null || pinRegions.geo!==null || pinRegions.history!==null;
+ cancelPinRegion(); pinRegions.geo=null; pinRegions.history=null; pinRegionLastTap=null;
+ if(changed) { syncPinRegionUI(); renderPins(); }
+}
+window.addEventListener('pageshow',e=>{if(e.persisted) resetPinRegions();});
+document.addEventListener('visibilitychange',()=>{if(document.hidden) resetPinRegions();});
+document.addEventListener('pointerdown',e=>{if(!e.target.closest('#view-pin')) pinRegionLastTap=null;},true);
 $('seg-tool').addEventListener('click', e => {
 const b = e.target.closest('button'); if (!b) return;
 abortGesture(); finalizeText(); closeMemo();
@@ -7406,7 +7547,7 @@ bindText();
 window.addEventListener('keydown', e => {
 if (e.target.matches('input, textarea')) return;
 if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && state.edit) { e.preventDefault(); e.shiftKey ? redo() : undo(); }
-else if (e.key === 'Escape') { abortGesture(); finalizeText(); closeMemo(); if (state.panel === 'layer' || state.panel === 'stats' || state.panel === 'quiz') setPanel(null); }
+else if (e.key === 'Escape') { if(pinRegionDraft){cancelPinRegion(); return;} abortGesture(); finalizeText(); closeMemo(); if (state.panel === 'layer' || state.panel === 'stats' || state.panel === 'quiz') setPanel(null); }
 });
 document.addEventListener('selectstart', e => { if (!e.target.closest || !e.target.closest('input, textarea')) e.preventDefault(); });
 window.addEventListener('resize', () => { size(); syncDock(); applyTf(); });
@@ -7903,7 +8044,7 @@ return name ? { ops: [{ type: 'delete_pin', pin: name }] } : { reply: '使い方
 return null;
 }
 function locoContext() {
-const keys = new Set([...Object.keys(state.countries), ...(isHistory() ? Object.keys(geography().countries) : [])]);
+const keys = new Set(Object.keys(state.countries));
 const geo = geography(), hist = history();
 const describe = (p, key = null) => ({ id: p.id, title: key ? (p[key]?.title ?? p.title) : p.title, memo: key ? (p[key]?.memo ?? p.memo) : p.memo, lon: p.lon, lat: p.lat, sharedFromGeography: key === 'h', sharedFromHistory: key === 'g' });
 const byMode = (m, pins) => ({ pins, countries: Object.entries(m.countries || {}).map(([key,c]) => ({ key, name: countryNameByKey(key), blocks: c.blocks || [] })), notes: (m.layers || []).flatMap(l => (l.notes || []).map(n => ({layer:l.name,text:n.text,lon:n.lon,lat:n.lat}))) });

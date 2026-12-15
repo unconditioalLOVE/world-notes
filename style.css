@@ -1901,3 +1901,26 @@ body.wn-work-theme .quick-layer-row.active { background:#fff; color:#23252f; }
 body.wn-work-theme .quick-layer-row.off { color:#a2a4ad; }
 body.wn-work-theme .quick-layer-row small { color:#b6b8c0; }
 body.wn-work-theme .quick-layer-row.active small { color:#62646c; }
+
+/* v113: fixed and drawing layers in viewing/editing mode */
+.quick-layer-section { font-size:10px; font-weight:700; color:#777; padding:5px 6px 2px; }
+body.wn-work-theme .quick-layer-section { color:#b6b8c0; }
+#quick-layer-list div.quick-layer-select { cursor:default; }
+#app.history-mode.pq-playing.pq-revealed .pin .lbl { display:inline !important; font-size:calc(11px * var(--pin-scale, 1)); }
+#app.history-mode.pq-playing.pq-revealed .pin:not(.pq-target) { opacity:1; }
+
+/* Temporary pin-region viewing filter, independent of the drawing tools. */
+#pin-region-overlay { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:hidden; }
+#pin-region-world path { fill:rgba(31,112,158,.13); stroke:#246c9d; stroke-width:1.8; stroke-dasharray:5 4; stroke-linejoin:round; stroke-linecap:round; vector-effect:non-scaling-stroke; }
+#map-container.pin-region-drawing { cursor:crosshair; }
+#map-container.pin-region-drawing.panning { cursor:grabbing; }
+#view-pin { touch-action:manipulation; position:relative; }
+#view-pin.pin-region-active::after { content:""; position:absolute; right:8px; top:5px; width:7px; height:7px; border-radius:50%; background:#3989be; box-shadow:0 0 0 2px #fff; pointer-events:none; }
+#pin-region-bar { width:min(300px,calc(100% - 12px)); box-sizing:border-box; padding:11px 13px; gap:7px; }
+.pin-region-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; font-size:13px; color:#222; }
+#pin-region-count { font-size:11px; color:#68727b; font-variant-numeric:tabular-nums; }
+.pin-region-hint { font-size:11px; color:#666; }
+.pin-region-actions { display:flex; gap:6px; }
+.pin-region-actions button { flex:1; touch-action:manipulation; }
+#pin-region-confirm { background:#246c9d; color:white; border-color:#246c9d; }
+#pin-region-bar button:disabled { opacity:.4; cursor:default; }
