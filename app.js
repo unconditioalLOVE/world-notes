@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const W = 1000;
-const BUILD = '2026-12-15-v114';
+const BUILD = '2026-12-15-v115';
 const KEY = 'world-notes-v4';
 const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
 const TAP_DIST = 8;
@@ -521,6 +521,7 @@ const projection = d3.geoMercator().scale(W / (2 * Math.PI)).translate([W / 2, W
 const pathGen = d3.geoPath(projection);
 let sw = 0, sh = 0, dpr = 1, drawPad = 0;
 let feats = [];
+let coastlinePath = '';
 const byKey = new Map();
 let riverFeats = [];
 let dataReady = false;
@@ -693,6 +694,7 @@ function fixedVisible(id) { return fixedMainVisible(id) && !quickFixedHidden().h
 function applyBorderVisibility() {
   const off = !fixedVisible('borders');
   svgLines.select('.borders').classed('hidden', off);
+  svgLines.select('.coastlines').classed('hidden', !off);
   svgLines.select('.memo-borders').classed('hidden', off);
 }
 
@@ -1225,6 +1227,44 @@ groups.get(key).parts.push(f._d);
 }
 return Array.from(groups.values(), g => ({ code: g.code, color: g.color, _d: g.parts.join(' ') }));
 }
+// Derive the coastline from the same country geometry as the basemap.
+// Shared polygon edges are inland borders; keep only unshared edges.
+// Use contiguous runs so projection/clipping works at the antimeridian.
+function coastlineGeometry(features) {
+const rings = [], counts = new Map();
+const pointKey = p => `${Math.round(p[0]*1e6)},${Math.round(p[1]*1e6)}`;
+const edgeKey = (a,b) => {
+const x=pointKey(a), y=pointKey(b);
+return x===y ? null : x<y ? `${x}|${y}` : `${y}|${x}`;
+};
+for (const f of features) {
+const g=f.geometry;
+const polys=g?.type==='Polygon' ? [g.coordinates] : g?.type==='MultiPolygon' ? g.coordinates : [];
+for (const poly of polys) for (const ring of poly) {
+if (ring.length<2) continue;
+const pts=pointKey(ring[0])===pointKey(ring[ring.length-1]) ? ring : [...ring,ring[0]];
+const keys=[];
+for(let i=1;i<pts.length;i++) {
+const key=edgeKey(pts[i-1],pts[i]); keys.push(key);
+if(key) counts.set(key,(counts.get(key)||0)+1);
+}
+rings.push({pts,keys});
+}
+}
+const lines=[];
+for(const {pts,keys} of rings) {
+let run=[];
+for(let i=0;i<keys.length;i++) {
+const a=pts[i], b=pts[i+1];
+const seam=Math.abs(Math.abs(a[0])-180)<1e-6 && Math.abs(Math.abs(b[0])-180)<1e-6;
+if(keys[i] && counts.get(keys[i])===1 && !seam) {
+if(!run.length) run.push(a); run.push(b);
+} else if(run.length) { lines.push(run); run=[]; }
+}
+if(run.length) lines.push(run);
+}
+return {type:'MultiLineString',coordinates:lines};
+}
 function prepareData(countries, rivers, lakes, climate, agriculture) {
 feats = splitTaiwan(countries.features || []).map(f => {
 const p = f.properties || {};
@@ -1237,6 +1277,7 @@ d3.geoPath(projection, p2)(f);
 f._p = p2;
 return f;
 }).filter(f => f._d && f._key);
+coastlinePath = pathGen(coastlineGeometry(feats)) || '';
 byKey.clear();
 feats.forEach(f => byKey.set(f._key, f));
 riverFeats = (rivers.features || []).map(f => { f._d = pathGen(f) || ''; return f; }).filter(f => f._d);
@@ -1385,6 +1426,8 @@ lw.append('g').attr('class', 'fills');
 lw.append('g').attr('class', 'borders')
 .selectAll('path').data(feats).join('path')
 .attr('class', 'border').attr('d', d => d._d);
+lw.append('g').attr('class', 'coastlines hidden')
+.append('path').attr('class', 'border').attr('stroke-linecap', 'round').attr('d', coastlinePath);
 lw.append('g').attr('class', 'memo-borders');
 applyBorderVisibility();
 lw.append('g').attr('class', 'fills-above').attr('mask', 'url(#nolake)');

@@ -1199,6 +1199,7 @@ input[readonly], textarea[readonly] {
 #app.history-mode #map-mode-switch button.active { background: #765334; }
 #app.history-mode .kind-chips button.active { background: #765334; border-color: #765334; }
 #app.history-mode .kind-chips button[data-kind="ruin"].active { background: #8e4835; border-color: #8e4835; }
+#app.history-mode.edit #country-menu-sep { display: none !important; }
 #app.history-mode .geo-only,
 #app.history-mode #view-stats,
 #app.history-mode #seg-sub [data-sub="stamp"],
