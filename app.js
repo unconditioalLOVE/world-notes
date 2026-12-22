@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const W = 1000;
-const BUILD = '2026-12-22-v118';
+const BUILD = '2026-12-22-v119';
 const KEY = 'world-notes-v4';
 const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
 const TAP_DIST = 8;
@@ -637,6 +637,7 @@ showToast._t = setTimeout(() => t.classList.add('hidden'), 2400);
 const sync = { on: false, user: null, db: null, auth: null, ref: null, rev: 0, lastN: 0, timer: null, busy: false, pulling: false, ver: 0, status: 'signedout', extra: '' };
 let saveTimer = null;
 let restoring = false;
+let importing = false;
 let localReadFailed = false;
 function saveSoon() { clearTimeout(sync.timer); setLocalStatus("未保存の変更あり"); clearTimeout(saveTimer); saveTimer = setTimeout(save, 300); }
 // Layer opacity remains part of the saved drawing layer; the yearbook is independent.
@@ -7803,29 +7804,61 @@ setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 finally { btn.disabled = false; }
 };
 async function readBackup(f) {
-const head = new Uint8Array(await f.slice(0, 2).arrayBuffer());
-if (head[0] === 0x1f && head[1] === 0x8b) {
-if (typeof DecompressionStream !== 'function') throw new Error('gzip unsupported');
-return JSON.parse(await new Response(f.stream().pipeThrough(new DecompressionStream('gzip'))).text());
+// Read the file once, before resetting the picker (including iOS Files).
+const bytes = new Uint8Array(await f.arrayBuffer());
+if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+if (typeof DecompressionStream !== 'function') throw Error('このブラウザではgzipを解凍できません。JSON版を選択してください。');
+return JSON.parse(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
 }
-return JSON.parse(await f.text());
+return JSON.parse(new TextDecoder().decode(bytes));
 }
-$('btn-import').onclick = () => $('file-import').click();
+async function waitForRestoreSync() {
+const deadline=Date.now()+20000;
+while(sync.busy || sync.pulling){
+if(Date.now()>=deadline) throw Error('同期が終わりません。ログアウトしてから復元し、完了後に再ログインしてください。');
+await new Promise(resolve=>setTimeout(resolve,100));
+}
+}
+function restoreDeadline(promise, message, ms=15000){
+let timer;
+return Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(message)),ms);})]).finally(()=>clearTimeout(timer));
+}
+$('btn-import').onclick = () => {if(!importing) $('file-import').click();};
 $('file-import').onchange = async e => {
-const f = e.target.files[0]; e.target.value = '';
-if (!f) return;
+const input=e.target, f=input.files[0];
+if (!f || importing) return;
+const btn=$('btn-import'), originalLabel=btn.textContent;
+importing=true;btn.disabled=true;btn.textContent='読み込み中…';
+clearTimeout(sync.timer);sync.timer=null;
+let stage='ファイル読み込み', committed=false;
 try {
-const d = await readBackup(f);
-if (!validPayload(d)) throw new Error('bad');
-if (!confirm('現在のデータをバックアップの内容に置き換えますか？')) return;
-if(sync.busy || sync.pulling) throw Error('同期中');
-await localArchive(fullPayload());
-if(sync.busy || sync.pulling) throw Error('同期中');
-restoring = true; clearTimeout(sync.timer);
+const d = await restoreDeadline(readBackup(f),'ファイルの読み込みがタイムアウトしました。端末にダウンロードしたファイルを選び直してください。',30000);
+if (!validPayload(d)) throw Error('WORLD NOTESのバックアップ形式ではありません。');
+stage='同期の完了待ち';btn.textContent='同期の完了待ち…';
+await waitForRestoreSync();
+if (!confirm('現在のデータをバックアップの内容に置き換えますか？\n'+snapshotSummary(d)+describeLoss(fullPayload(),d))) return;
+stage='現在のデータの退避';btn.textContent='退避中…';
+restoring=true;clearTimeout(saveTimer);saveTimer=null;
+const before=signature();
+await restoreDeadline(localArchive(fullPayload()),'端末の退避処理がタイムアウトしました。復元せずに停止しました。');
+if(sync.busy || sync.pulling || signature()!==before) throw Error('復元中にデータまたは同期状態が変わりました。もう一度お試しください。');
+stage='端末への保存';btn.textContent='復元中…';
+// Set the dirty flag first: a failed write leaves the old snapshot intact.
 markDirty();
 localStorage.setItem(KEY, JSON.stringify(d));
+committed=true;
 location.reload();
-} catch { restoring = false; showToast('バックアップファイルを読み込めませんでした'); }
+} catch(err) {
+console.error('[backup restore: '+stage+']',err);
+const detail=err?.name==='QuotaExceededError'?'ブラウザの保存容量が不足しています。データは削除せず、別のブラウザでの復元をお試しください。':(err?.message||String(err));
+alert('復元に失敗しました（'+stage+'）\n'+detail);
+} finally {
+input.value='';
+if(!committed){
+restoring=false;importing=false;btn.disabled=false;btn.textContent=originalLabel;
+queueSync();
+}
+}
 };
 $('btn-close-sync').onclick = () => setPanel(null);
 $('btn-sync-login').onclick = () => authAct('login');
@@ -7836,7 +7869,7 @@ $('btn-sync-force').onclick = () => manualPush();
 $('sync-use-local').onclick=()=>chooseSyncSide('local');
 $('sync-use-cloud').onclick=()=>chooseSyncSide('cloud');
 for (const [id,label,action] of [['btn-sync-pull','クラウドから上書き',()=>syncNow(true,true)],['btn-sync-history','保存履歴・復元',()=>showSyncHistory()],['btn-sync-local-history','端末の退避データを取得',()=>downloadLocalArchive()]]) { let b=$(id); if(!b){b=document.createElement('button');b.id=id;b.className='chip-btn';b.textContent=label;$('btn-sync-force').parentElement.append(b);} b.onclick=action; }
-$('btn-update').onclick = () => { if (!sync.busy && !sync.pulling && save()) location.reload(); };
+$('btn-update').onclick = () => { if (!importing && !sync.busy && !sync.pulling && save()) location.reload(); };
 rebuildPatternChips();
 buildStampUI();
 bindText();
@@ -7890,7 +7923,7 @@ async function chooseSyncSide(side){const c=sync.choice;if(!c||sync.busy)return;
 const remoteBlocked = () => $('chronology-editor')?.open || $('layer-options-dialog')?.open || !!cur || !!lasso || !!state.textSel || ptrs.size > 0 || (g && g.type !== 'none') || (state.edit && ['pin','country','note'].includes(state.panel));
 function markDirty() { sync.ver++; localStorage.setItem('wn-sync-dirty','1'); localStorage.setItem('wn-pristine','0'); refreshSaveStatus(); }
 function queueSync() {
-if (!sync.on || !sync.initialized || !dirty() || sync.busy || sync.pulling || sync.conflict || localReadFailed) return;
+if (importing || restoring || !sync.on || !sync.initialized || !dirty() || sync.busy || sync.pulling || sync.conflict || localReadFailed) return;
 clearTimeout(sync.timer); sync.timer = setTimeout(() => syncNow(false),10000);
 }
 const validPayload = d => d && typeof d === 'object' && Array.isArray(d.layers) && Array.isArray(d.pins) && d.countries && typeof d.countries === 'object';
@@ -8009,6 +8042,7 @@ if(dataReady){refreshModeMap();updateUI();if(state.panel==='layer')renderLayers(
 setSyncStatus('ok',hhmm());return true;
 }
 async function syncNow(toast=false, manual=false, force=false, choice=null) {
+if(importing || restoring){if(toast)showToast('バックアップ復元中です');return;}
 if(!sync.on || !sync.ref){if(toast)showToast('ログインしてください');return;}
 if(sync.busy||sync.pulling){if(toast)showToast('同期処理中');return;}
 clearTimeout(sync.timer);sync.timer=null;
@@ -8112,7 +8146,7 @@ function applyUpdate() {
 if (!updateReady) return;
 let tried = null;
 try { tried = sessionStorage.getItem('wn-upd'); } catch { }
-if (!busy() && !sync.busy && !sync.pulling && tried !== updateReady) {
+if (!importing && !restoring && !busy() && !sync.busy && !sync.pulling && tried !== updateReady) {
 if (!save()) return;
 try { sessionStorage.setItem('wn-upd', updateReady); } catch { }
 location.reload();
