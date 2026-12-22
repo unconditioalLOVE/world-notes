@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>WORLD NOTES</title>
-  <link rel="stylesheet" href="style.css?v=117" />
+  <link rel="stylesheet" href="style.css?v=118" />
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 </head>
 <body>
@@ -24,7 +24,7 @@
       <form id="chronology-editor-form" novalidate>
         <div class="chronology-date-input">
           <select id="chronology-era" aria-label="紀元"><option value="ce">紀元後</option><option value="bce">紀元前</option></select>
-          <input id="chronology-year-input" type="number" min="1" max="100000" step="1" inputmode="numeric" placeholder="年" aria-label="年">
+          <input id="chronology-year-input" type="number" min="1" max="10000000" step="1" inputmode="numeric" placeholder="年" aria-label="年">
           <span>年</span>
         </div>
         <div id="chronology-draft-events"></div>
@@ -80,7 +80,7 @@
         <select id="search-kind" aria-label="検索対象"><option value="all">すべて</option><option value="pin">ピン・ピンメモ</option><option value="country">国メモ</option><option value="text">テキスト</option></select><div id="global-search-results" aria-live="polite"></div>
       </section>
     </div>
-    <aside id="chronology-tab" class="hidden" aria-label="年表">
+    <aside id="chronology-tab" aria-label="年表">
       <section id="chronology-panel" class="hidden" aria-label="年代一覧">
         <header><strong>年表</strong><button type="button" id="chronology-add" class="hidden" aria-label="出来事を追加">＋</button></header>
         <div id="chronology-list"></div>
@@ -781,6 +781,6 @@
   <div id="stamp-backdrop" class="hidden"></div>
   <div id="stamp-menu" class="hidden" role="listbox" aria-label="スタンプ一覧"></div>
   <script src="firebase-config.js"></script>
-  <script src="app.js?v=117"></script>
+  <script src="app.js?v=118"></script>
 </body>
 </html>

@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const W = 1000;
-const BUILD = '2026-12-22-v117';
+const BUILD = '2026-12-22-v118';
 const KEY = 'world-notes-v4';
 const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
 const TAP_DIST = 8;
@@ -641,10 +641,10 @@ let localReadFailed = false;
 function saveSoon() { clearTimeout(sync.timer); setLocalStatus("未保存の変更あり"); clearTimeout(saveTimer); saveTimer = setTimeout(save, 300); }
 // Layer opacity remains part of the saved drawing layer; the yearbook is independent.
 const layerOpacity = l => Number.isFinite(l?.opacity) ? clamp(l.opacity,0,1) : 1;
-const validChronologyYear = y => Number.isInteger(y) && y!==0 && y>=-100000 && y<=10000;
-const chronologyCentury = y => Math.sign(y)*Math.ceil(Math.abs(y)/100);
-const chronologyYearLabel = y => (y<0?'紀元前':'')+Math.abs(y)+'年';
-const chronologyCenturyLabel = c => (c<0?'紀元前':'')+Math.abs(c)+'世紀';
+const validChronologyYear = y => Number.isInteger(y) && y!==0 && y>=-10000000 && y<=10000;
+const chronologyCentury = y => y<=-100000?'prehistory':Math.sign(y)*Math.ceil(Math.abs(y)/100);
+const chronologyYearLabel = y => y<=-100000?'約'+(Math.abs(y)/10000).toLocaleString('ja-JP',{maximumFractionDigits:2})+'万年前':(y<0?'紀元前':'')+Math.abs(y)+'年';
+const chronologyCenturyLabel = c => c==='prehistory'?'先史時代':(c<0?'紀元前':'')+Math.abs(c)+'世紀';
 function cleanChronology(raw){
   const groups=new Map();
   if(Array.isArray(raw))for(const item of raw){
@@ -7430,7 +7430,7 @@ function renderChronology(){
   const root=$('chronology-tab'), panel=$('chronology-panel'), toggle=$('chronology-toggle'), list=$('chronology-list');
   if(!root||!panel||!list)return;
   const visible=isHistory();
-  root.classList.toggle('hidden',!visible);
+  // The mode class controls whether the tab exists visually, even with an empty yearbook.
   if(!visible||state.panel||st.quizPlaying)closeChronology();
   root.classList.toggle('expanded',chronologyOpen);
   toggle.setAttribute('aria-expanded',String(chronologyOpen));
@@ -7518,6 +7518,8 @@ function commitChronology(next,label){
 }
 function bindChronology(){
   const dlg=$('chronology-editor');
+  window.addEventListener('pagehide',closeChronology);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)closeChronology();});
   $('chronology-toggle').onclick=()=>setChronologyOpen(!chronologyOpen);
   $('chronology-add').onclick=()=>openChronologyEditor();
   $('chronology-editor-close').onclick=()=>dlg.close();
