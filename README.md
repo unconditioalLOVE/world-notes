@@ -36,3 +36,10 @@ GitHub Pages でそのまま公開可能です。
 地図データ: Natural Earth (Public Domain)
 
 アプリ本体: 自由に利用・改変してください。
+
+## v116：時代スライダー・レイヤーJSON
+
+世界史モードの年代切り替え、描画レイヤーの不透明度調節、レイヤー／フォルダ単位のJSON取り込み・書き出しを追加しました。
+
+詳細: [LAYER-JSON.md](LAYER-JSON.md)  
+動作確認用: [examples/timeline-demo.layer.json](examples/timeline-demo.layer.json)

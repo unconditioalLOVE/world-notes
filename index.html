@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>WORLD NOTES</title>
-  <link rel="stylesheet" href="style.css?v=115" />
+  <link rel="stylesheet" href="style.css?v=116" />
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 </head>
 <body>
@@ -12,6 +12,34 @@
 
     <dialog id="work-history"><h3 id="work-history-title"></h3><div id="work-history-list"></div><button id="work-history-close" class="chip-btn">閉じる</button></dialog>
     <dialog id="template-dialog"><h3>国メモテンプレート</h3><div id="template-list"></div><button id="template-save" class="chip-btn">現在の構成を登録</button> <button id="template-close" class="chip-btn">閉じる</button></dialog>
+    <dialog id="layer-options-dialog" class="layer-transfer-dialog">
+      <div class="layer-dialog-heading"><h3 id="layer-options-name">レイヤー設定</h3><button type="button" id="layer-options-close" class="close-btn" aria-label="閉じる">×</button></div>
+      <form id="layer-options-form" novalidate>
+        <label class="layer-field">不透明度 <output id="layer-opacity-value">100%</output><input id="layer-opacity" type="range" min="0" max="100" step="1" value="100"></label>
+        <fieldset id="layer-date-fields"><legend>表示期間（両端を含む）</legend>
+          <div class="layer-date-grid">
+            <label>開始年<input id="layer-start-year" type="number" step="1" min="-100000" max="10000" placeholder="指定なし"></label>
+            <label>終了年<input id="layer-end-year" type="number" step="1" min="-100000" max="10000" placeholder="指定なし"></label>
+          </div>
+          <p class="note">紀元前は負数（例：-27）、紀元後は正数（例：117）。空欄は期限なし。0年はありません。</p>
+        </fieldset>
+        <p id="layer-options-error" class="layer-dialog-error" role="alert"></p>
+        <button class="primary-btn" type="submit">設定を保存</button>
+      </form>
+      <p id="layer-options-read" class="note"></p>
+      <button id="layer-options-export" type="button" class="chip-btn layer-download-btn">このレイヤーのJSONを書き出す</button>
+    </dialog>
+    <dialog id="layer-import-dialog" class="layer-transfer-dialog">
+      <div class="layer-dialog-heading"><h3>レイヤーを取り込む</h3><button type="button" id="layer-import-close" class="close-btn" aria-label="閉じる">×</button></div>
+      <p id="layer-import-target" class="note"></p>
+      <label class="layer-source-row">読み込み元 <select id="layer-import-source"></select></label>
+      <div class="layer-import-actions"><button id="layer-import-all" class="chip-btn" type="button">すべて選択</button><button id="layer-import-none" class="chip-btn" type="button">選択解除</button></div>
+      <div id="layer-import-list" aria-label="取り込むレイヤー"></div>
+      <label id="layer-import-autotime-row" class="layer-import-check"><input type="checkbox" id="layer-import-autotime"> 取り込み後に年代表示を開始</label>
+      <p class="note">現在のデータは置き換えず、新しいレイヤーとして追加します。</p>
+      <p id="layer-import-error" class="layer-dialog-error" role="alert"></p>
+      <button id="layer-import-apply" class="primary-btn" type="button">選択したレイヤーを追加</button>
+    </dialog>
     <!-- 重なり順（下→上）：陸地+塗り → 落書き(国境の下) → 国境・河川 → 落書き/スタンプ/文字(国境の上) → ガイド線 → ピン → 工業スタンプ -->
     <div id="map-container">
       <svg id="svg-base"></svg>
@@ -69,6 +97,19 @@
 
     <!-- ===== 下部メニュー ===== -->
     <div id="dock">
+      <section id="history-timeline" class="bar col hidden" aria-label="時代スライダー">
+        <div class="history-timeline-heading"><strong id="history-year-label">全時代</strong><button id="history-toggle" type="button" class="chip-btn" aria-pressed="false">年代で表示</button></div>
+        <div id="history-years" class="hidden">
+          <input id="history-year-range" type="range" step="1" aria-label="表示する年代">
+          <div class="history-range-labels"><span id="history-range-start"></span><span id="history-range-end"></span></div>
+          <div class="history-timeline-controls">
+            <button type="button" class="chip-btn" id="history-prev" aria-label="前の年代変化">‹</button>
+            <button type="button" class="chip-btn" id="history-play">再生</button>
+            <button type="button" class="chip-btn" id="history-next" aria-label="次の年代変化">›</button>
+            <form id="history-year-form" novalidate><input id="history-year-number" type="number" step="1" min="-100000" max="10000" aria-label="年を直接入力（紀元前は負数）"><button type="submit" class="chip-btn">移動</button></form>
+          </div>
+        </div>
+      </section>
       <div id="pin-region-bar" class="bar col hidden" aria-label="ピンの範囲選択">
         <div class="pin-region-heading"><strong>ピンの範囲選択</strong><span id="pin-region-count" aria-live="polite"></span></div>
         <div class="pin-region-hint">表示したいピンを囲む（複数可）</div>
@@ -257,6 +298,8 @@
       <div class="layer-foot edit-only">
         <button id="btn-add-layer" class="primary-btn">レイヤーを追加</button>
         <button id="btn-add-folder" class="chip-btn">フォルダを追加</button>
+        <button id="btn-import-layer" class="chip-btn" type="button">JSON取り込み</button>
+        <input type="file" id="file-import-layer" accept=".json,.gz,application/json,application/gzip" class="hidden">
       </div>
     </div>
 
@@ -750,6 +793,6 @@
   <div id="stamp-backdrop" class="hidden"></div>
   <div id="stamp-menu" class="hidden" role="listbox" aria-label="スタンプ一覧"></div>
   <script src="firebase-config.js"></script>
-  <script src="app.js?v=115"></script>
+  <script src="app.js?v=116"></script>
 </body>
 </html>
