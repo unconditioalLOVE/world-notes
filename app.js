@@ -1,7 +1,7 @@
 (() => {
 'use strict';
 const W = 1000;
-const BUILD = '2026-12-22-v116';
+const BUILD = '2026-12-22-v117';
 const KEY = 'world-notes-v4';
 const OLD_KEYS = ['world-notes-v3', 'world-notes-v2', 'world-notes-v1'];
 const TAP_DIST = 8;
@@ -420,6 +420,7 @@ rankings: {},
 stats: { items: {}, data: {} },
 quizReview: [],
 quizMissCounts: {},
+chronology: [],
 tool: 'draw',
 sub: 'pen',
 eraser: 'normal',
@@ -638,37 +639,28 @@ let saveTimer = null;
 let restoring = false;
 let localReadFailed = false;
 function saveSoon() { clearTimeout(sync.timer); setLocalStatus("未保存の変更あり"); clearTimeout(saveTimer); saveTimer = setTimeout(save, 300); }
-// Dates use signed historical years: -1 = 1 BCE, 1 = 1 CE. No year zero.
-const MIN_HISTORY_YEAR = -100000, MAX_HISTORY_YEAR = 10000;
-const validHistoryYear = v => Number.isInteger(v) && v !== 0 && v >= MIN_HISTORY_YEAR && v <= MAX_HISTORY_YEAR;
-const yearValue = v => validHistoryYear(v) ? v : null;
-const yearIndex = y => y < 0 ? y : y - 1;
-const indexYear = i => i < 0 ? i : i + 1;
-const formatYear = y => y < 0 ? '紀元前'+(-y)+'年' : y+'年';
+// Layer opacity remains part of the saved drawing layer; the yearbook is independent.
 const layerOpacity = l => Number.isFinite(l?.opacity) ? clamp(l.opacity,0,1) : 1;
-const layerPeriod = l => {
-  const start=yearValue(l.startYear), end=yearValue(l.endYear);
-  return start!==null && end!==null && start>end ? [null,null] : [start,end];
-};
-const timeline = {enabled:false, year:1, timer:null};
-try {
-  const t=JSON.parse(localStorage.getItem('wn-history-timeline-v1')||'null');
-  if(t){timeline.enabled=t.enabled===true; timeline.year=yearValue(t.year)||1;}
-} catch {}
-const hasPeriod = l => layerPeriod(l).some(v=>v!==null);
-function layerInTime(l){
-  if(!isHistory() || !timeline.enabled) return true;
-  const [a,b]=layerPeriod(l);
-  return (a===null||timeline.year>=a)&&(b===null||timeline.year<=b);
-}
-function periodLabel(l){
-  const [a,b]=layerPeriod(l);
-  if(a===null&&b===null) return '年代なし';
-  if(a===b) return formatYear(a);
-  return (a===null?'':formatYear(a))+'〜'+(b===null?'':formatYear(b));
+const validChronologyYear = y => Number.isInteger(y) && y!==0 && y>=-100000 && y<=10000;
+const chronologyCentury = y => Math.sign(y)*Math.ceil(Math.abs(y)/100);
+const chronologyYearLabel = y => (y<0?'紀元前':'')+Math.abs(y)+'年';
+const chronologyCenturyLabel = c => (c<0?'紀元前':'')+Math.abs(c)+'世紀';
+function cleanChronology(raw){
+  const groups=new Map();
+  if(Array.isArray(raw))for(const item of raw){
+    if(!item || !validChronologyYear(item.year)||!Array.isArray(item.events))continue;
+    const events=groups.get(item.year)||[];
+    for(const text of item.events){
+      if(typeof text!=='string')continue;
+      const value=text.trim().slice(0,5000);
+      if(value&&!events.includes(value))events.push(value);
+    }
+    if(events.length)groups.set(item.year,events);
+  }
+  return [...groups].sort((a,b)=>a[0]-b[0]).map(([year,events])=>({year,events}));
 }
 function blankLayer(name) {
-return { id: 'L' + uid(), name, visible: true, opacity:1, startYear:null, endYear:null, strokes: [], fills: [], stamps: [], texts: [], notes: [], folderId: null };
+return { id: 'L' + uid(), name, visible: true, opacity:1, strokes: [], fills: [], stamps: [], texts: [], notes: [], folderId: null };
 }
 function blankFolder(name) {
 return { id: 'FD' + uid(), name: name || 'フォルダ', open: true, visible: true };
@@ -738,7 +730,7 @@ if (f && f.visible === false) return false;
 return true;
 }
 function layerEffectivelyVisible(layer) {
-return layerMainVisible(layer) && !quickHidden().has(layer.id) && layerInTime(layer) && layerOpacity(layer)>0;
+return layerMainVisible(layer) && !quickHidden().has(layer.id) && layerOpacity(layer)>0;
 }
 const MODE_FIELDS = ['pins', 'layers', 'folders', 'order', 'countries', 'guides', 'showRivers', 'showClimate', 'showAgriculture', 'showBorders'];
 const MODE_RUNTIME = ['activeLayerId', 'selectedFolderId', 'undo', 'redo', 'sub', 'eraser'];
@@ -823,7 +815,7 @@ if (geo.pins.some(x => x.id === p.id)) p.id = 'P' + uid();
 geo.pins.push(p);
 }
 function notesPayload() {
-return { v: 7, ...modeData(geography()), history: modeData(history()) };
+return { v: 7, ...modeData(geography()), history: {...modeData(history()), chronology: state.chronology} };
 }
 function resetModeRuntime() {
 state.activeLayerId = null; state.selectedFolderId = null;
@@ -836,6 +828,7 @@ const desired = state.mode;
 state.mode = 'geo'; resetModeRuntime(); applyData(d); modes.geo = snapshotMode();
 state.mode = 'history'; resetModeRuntime();
 const h = d.history && typeof d.history === 'object' ? d.history : {};
+state.chronology=cleanChronology(h.chronology);
 applyData({ ...h, rankings: undefined, layers: Array.isArray(h.layers) && h.layers.length ? h.layers : [{ ...blankLayer('メモ'), id: 'L-history-default' }] });
 // Old history notes inherited geography unless an explicit history entry existed.
 // Materialize that view once, keeping explicit overrides (including empty ones).
@@ -848,7 +841,7 @@ state.mode = desired; Object.assign(state, modes[desired]);
 }
 function switchMode(mode) {
 if (!['geo', 'history'].includes(mode) || mode === state.mode || sync.pulling) return;
-stopTimeline(); cancelPinRegion(); pinRegionLastTap=null;
+closeChronology(); cancelPinRegion(); pinRegionLastTap=null;
 abortGesture(); finalizeText(); closeStampMenu(); endLayerDrag();
 closeMemo(); closeAllPanels();
 save();
@@ -878,7 +871,7 @@ const STATS_KEY = 'world-notes-stats-v1';
 const QUIZ_REVIEW_KEY = 'world-notes-quiz-review-v1';
 const modeSignature = m => [m.pins, m.layers, m.folders.map(({ open, ...f }) => f), m.order,
 m.countries, m.guides, m.showRivers, m.showClimate, m.showAgriculture, m.showBorders];
-const signature = () => JSON.stringify([modeSignature(geography()), modeSignature(history()), state.rankings, state.stats, state.quizReview, state.quizMissCounts]);
+const signature = () => JSON.stringify([modeSignature(geography()), modeSignature(history()), state.rankings, state.stats, state.quizReview, state.quizMissCounts, state.chronology]);
 function fullPayload() { return {...notesPayload(), rankings: state.rankings, stats: state.stats, quizReview: state.quizReview || [], quizMissCounts: state.quizMissCounts || {}}; }
 function cleanQuizMissCounts(raw) {
 return Object.fromEntries(Object.entries(raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}).filter(([k,v]) => k && Number.isSafeInteger(v) && v > 0));
@@ -932,6 +925,8 @@ above: true, pts
 return { pins, layers, countries: d.countries || {} };
 }
 function load() {
+// Discard the removed viewport-only year-slider preference.
+try{localStorage.removeItem('wn-history-timeline-v1');}catch{}
 let d = null, migrated = false;
 try {
 const raw = localStorage.getItem(KEY);
@@ -995,7 +990,7 @@ state.layers = (Array.isArray(d.layers) && d.layers.length ? d.layers : [blankLa
 id: l.id || 'L' + uid(),
 name: l.name || '無題',
 visible: l.visible !== false,
-folderId: l.folderId || null, opacity:layerOpacity(l), startYear:layerPeriod(l)[0], endYear:layerPeriod(l)[1],
+folderId: l.folderId || null, opacity:layerOpacity(l),
 ...(Array.isArray(l.mergeParts) ? { mergeParts: l.mergeParts.filter(p => p && typeof p.id === 'string').map(p => ({id:p.id, visible:p.visible !== false})) } : {}),
 strokes: (Array.isArray(l.strokes) ? l.strokes : []).filter(s => s && Array.isArray(s.pts) && s.pts.length > 1)
 .map(s => {
@@ -2340,6 +2335,7 @@ renderNotes();
 redraw();
 if (state.panel === 'layer') renderLayers();
 else updateActiveLayerBadge();
+renderChronology();
 updateUndoButtons();
 }
 let editSession = 0;
@@ -3203,7 +3199,7 @@ renderHighlight();
 }
 function setPanel(name) {
 if (isHistory() && name === 'stats') return;
-if(name) { cancelPinRegion(); pinRegionLastTap=null; }
+if(name) { closeChronology(); cancelPinRegion(); pinRegionLastTap=null; }
 if (st && st.quizPlaying && name !== 'quiz') {
 try { clearQuizMapMode(); } catch (_) { }
 st.zoneQuiz = null;
@@ -3231,6 +3227,7 @@ $('btn-layers').classList.toggle('active', name === 'layer');
 const bAcc = $('btn-account');
 if (bAcc) bAcc.classList.toggle('active', name === 'sync');
 if (name === 'layer') renderLayers(); else renderQuickLayers();
+renderChronology();
 syncNavTabs();
 syncDock();
 }
@@ -5587,7 +5584,7 @@ setPanel(null);
 updateUI();
 }
 function setQuizPlaying(on) {
-if (on) { stopTimeline(); cancelPinRegion(); pinRegionLastTap=null; setLegendZone(null); }
+if (on) { closeChronology(); cancelPinRegion(); pinRegionLastTap=null; setLegendZone(null); }
 st.quizPlaying = !!on;
 const app = document.getElementById('app');
 if (app) {
@@ -6287,6 +6284,7 @@ function refreshFixedLayers() {
   if (state.panel === 'layer') renderLayers(); else renderQuickLayers();
 }
 function setQuickLayersOpen(on) {
+if(on)closeChronology();
 quickLayersOpen = !!on;
 renderQuickLayers();
 }
@@ -6316,14 +6314,18 @@ function addRow(layer, isFixed) {
   eye.dataset.act = 'eye'; eye.innerHTML = on ? ICON.eye : ICON.eyeOff;
   eye.setAttribute('aria-label', layer.name + (on ? 'を一時非表示' : 'を表示'));
   eye.setAttribute('aria-pressed', String(on));
-  const selectable = !isFixed && state.edit && layerInTime(layer);
+  const selectable = !isFixed && state.edit;
   const select = document.createElement(selectable ? 'button' : 'div'); select.className = 'quick-layer-select';
   if (selectable) { select.type = 'button'; select.dataset.act = 'select'; select.setAttribute('aria-pressed', String(active)); }
   const name = document.createElement('strong'); name.textContent = layer.name; select.append(name);
-  if(!isFixed && (!layerInTime(layer)||layerOpacity(layer)===0)){const sub=document.createElement('small');sub.textContent=!layerInTime(layer)?'年代外':'不透明度0%';select.append(sub);}
   const folder = !isFixed && folderById(layer.folderId);
   if (folder) { const sub = document.createElement('small'); sub.textContent = folder.name; select.append(sub); }
-  row.append(eye,select); list.append(row);
+  row.append(eye,select);
+  if(!isFixed){
+    const opacity=document.createElement('button');opacity.type='button';opacity.className='quick-layer-opacity';opacity.dataset.act='options';
+    opacity.textContent=Math.round(layerOpacity(layer)*100)+'%';opacity.setAttribute('aria-label',layer.name+'の不透明度');row.append(opacity);
+  }
+  list.append(row);
 }
 if (fixed.length) { section('固定レイヤー'); fixed.forEach(l => addRow(l, true)); }
 if (rows.length) { section('描画レイヤー'); rows.forEach(l => addRow(l, false)); }
@@ -6361,6 +6363,7 @@ if (row.dataset.kind === 'fixed') {
 }
 const layer = state.layers.find(l => l.id === row.dataset.id);
 if (!layerMainVisible(layer)) return;
+if (btn.dataset.act === 'options') { openLayerOptions(layer); return; }
 if (btn.dataset.act === 'select') { chooseDrawingLayer(layer, true); return; }
 if (btn.dataset.act !== 'eye') return;
 abortGesture();
@@ -6370,7 +6373,6 @@ else { if (state.textSel?.layer === layer) finalizeText(); hidden.add(layer.id);
 refreshLayerVisibility();
 });
 function updateActiveLayerBadge() {
-updateTimelineUI();
 // Guard against deletion, undo, move or visibility changes leaving a stale editor.
 if (state.textSel && state.textSel.layer !== editableLayer()) finalizeText();
 renderQuickLayers();
@@ -6393,7 +6395,6 @@ if (key) countries.add(key);
 return countries.size + lassos;
 }
 function renderLayers() {
-updateTimelineUI();
 updateActiveLayerBadge();
 ensureOrder();
 const list = $('layer-list');
@@ -6432,7 +6433,6 @@ const div = document.createElement('div');
 const active = state.edit && layer.id === state.activeLayerId;
 const folderOn = state.edit && layer.folderId && activeLayer()?.folderId === layer.folderId;
 div.className = 'layer-item'
-+ (!layerInTime(layer) ? ' time-muted' : '')
 + (active ? ' active' : '')
 + (folderOn ? ' in-selected-folder' : '')
 + (layer.visible ? '' : ' off')
@@ -6453,9 +6453,8 @@ div.innerHTML = `
         <div class="lbody">
           <div class="lname-static layer-title">${esc(layer.name)}${layerMainVisible(layer) && quickHidden().has(layer.id) ? ' <span class="quick-muted-label">一時非表示</span>' : ''}</div>
           <div class="lmeta">塗り <b>${nFill}</b> ${isHistory() ? '' : `・ スタンプ <b>${layer.stamps.length}</b> `}・ 文字 <b>${layer.texts.length}</b> ・ メモ <b>${layer.notes.length}</b></div>
-          <div class="lmeta layer-time-meta">${isHistory() ? esc(periodLabel(layer)) + ' ・ ' : ''}${Math.round(layerOpacity(layer)*100)}%${!layerInTime(layer) ? ' ・ 年代外' : ''}</div>
         </div>
-        <button type="button" class="layer-more" data-act="options" aria-label="レイヤー設定と書き出し" title="レイヤー設定と書き出し">⋯</button>
+        <button type="button" class="layer-opacity-button" data-act="options" aria-label="不透明度を調節" title="不透明度を調節">${Math.round(layerOpacity(layer)*100)}%</button>
         <div class="lactions edit-only">
           ${active && nextMergeLayer(layer) ? '<button type="button" class="layer-merge-btn" data-act="merge" title="すぐ下のレイヤーと統合" aria-label="すぐ下のレイヤーと統合">統合</button>' : ''}
           <button type="button" data-act="rename" title="名前変更" aria-label="名前変更">✎</button>
@@ -6486,7 +6485,6 @@ div.innerHTML = `
           <div class="lmeta">レイヤー <b>${kids.length}</b> 件${folder.open ? ' ・ 展開中' : ''}</div>
           ${!folder.open && kids.length ? `<div class="folder-preview">${kids.map(l => esc(l.name)).join('、')}</div>` : ''}
         </div>
-        <button type="button" class="layer-more" data-act="export-folder" aria-label="フォルダを書き出す" title="フォルダを書き出す">⋯</button>
         <div class="lactions edit-only">
           <button type="button" data-act="rename" title="名前変更" aria-label="名前変更">✎</button>
           <button type="button" class="fcolor-btn" data-act="color" title="枠の色" aria-label="枠の色" aria-expanded="${picking}"><i></i></button>
@@ -6542,11 +6540,11 @@ return i>=0 && next?.t==='layer' ? state.layers.find(l=>l.id===next.id && !l.fol
 }
 function mergeLayers(top) {
 const bottom=nextMergeLayer(top); if (!bottom || top.id!==state.activeLayerId) return;
-if(layerOpacity(top)!==layerOpacity(bottom)||JSON.stringify(layerPeriod(top))!==JSON.stringify(layerPeriod(bottom))||state.pins.some(p=>p.layerId===top.id||p.layerId===bottom.id)){showToast('年代・不透明度が異なるレイヤーや専用ピン付きレイヤーはフォルダでまとめてください');return;}
+if(layerOpacity(top)!==layerOpacity(bottom)||state.pins.some(p=>p.layerId===top.id||p.layerId===bottom.id)){showToast('不透明度が異なるレイヤーや専用ピン付きレイヤーはフォルダでまとめてください');return;}
 finalizeText(); abortGesture();
 const before=layerLayoutSnapshot();
 const merged={...blankLayer(top.name===bottom.name ? top.name : '統合されたレイヤー'), folderId:top.folderId,
-  visible:top.visible || bottom.visible, opacity:layerOpacity(top), startYear:layerPeriod(top)[0], endYear:layerPeriod(top)[1], mergeParts:[]};
+  visible:top.visible || bottom.visible, opacity:layerOpacity(top), mergeParts:[]};
 const mixed=top.visible!==bottom.visible;
 for (const src of [bottom,top]) {
 const oldParts=src.mergeParts || [], current='MP'+uid();
@@ -6655,7 +6653,6 @@ return;
 if (kind === 'folder') {
 const folder = folderById(id);
 if (!folder) return;
-if(act==='export-folder'){exportLayerBundle(layersInFolder(folder.id),folder);return;}
 if (act === 'folder-eye') {
 abortGesture(); if (state.textSel?.layer.folderId === folder.id) finalizeText();
 folder.visible = folder.visible === false ? true : false;
@@ -7247,7 +7244,6 @@ $("app").classList.toggle("work-mode", workMode);
 document.body.classList.toggle("wn-work-theme", workMode);
 const app = $('app');
 app.classList.toggle('history-mode', isHistory());
-updateTimelineUI();
 $('map-mode-switch').querySelectorAll('button').forEach(b => {
 const active = b.dataset.mode === state.mode;
 b.classList.toggle('active', active); b.setAttribute('aria-pressed', String(active));
@@ -7256,6 +7252,7 @@ if (isHistory() && state.sub === 'stamp') state.sub = 'pen';
 if (isHistory() && state.eraser === 'stamp') state.eraser = 'normal';
 $('btn-clear-layer').title = isHistory() ? 'このレイヤーの落書き・塗り・文字を全消し' : 'このレイヤーの落書き・塗り・スタンプ・文字を全消し';
 app.classList.toggle('edit', state.edit);
+renderChronology();
 { const cp = state.panel === 'pin' ? curPin() : null; if (cp) refreshPinShare(cp); }
 $('lbl-edit').textContent = state.edit ? '完了' : '編集';
 $('bar-edit').classList.toggle('hidden', !state.edit);
@@ -7322,7 +7319,6 @@ const barEdit = $('bar-edit');
 let tabs = 0;
 if (toolbar) tabs += toolbar.getBoundingClientRect().height;
 if (barEdit && !barEdit.classList.contains('hidden')) tabs += barEdit.getBoundingClientRect().height;
-if(!$('history-timeline').classList.contains('hidden')) tabs += $('history-timeline').getBoundingClientRect().height;
 const cs = getComputedStyle(dock);
 tabs += (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
 if (tabs < 70) tabs = 70;
@@ -7344,7 +7340,6 @@ document.documentElement.style.setProperty('--layer-h', '0px');
 }
 function setEdit(on) {
 if (state.edit === on) return;
-stopTimeline();
 cancelPinRegion(); pinRegionLastTap=null;
 abortGesture();
 finalizeText();
@@ -7377,365 +7372,183 @@ state.lassoKey = null;
 updateUI();
 renderHighlight();
 }
-// ---- Historical timeline and portable layer bundles ----
-function timelineBounds(){
-  const dates=state.layers.flatMap(l=>layerPeriod(l)).filter(y=>y!==null).map(yearIndex);
-  const dated=state.layers.filter(hasPeriod);
-  let min=dates.length?Math.min(...dates):yearIndex(-3000);
-  let max=dates.length?Math.max(...dates):yearIndex(2026);
-  if(dated.some(l=>layerPeriod(l)[0]===null)) min=Math.min(min,yearIndex(-3000));
-  if(dated.some(l=>layerPeriod(l)[1]===null)) max=Math.max(max,yearIndex(2026));
-  // Include the displayed year, even if it was typed outside the recorded periods.
-  return [Math.min(min,yearIndex(timeline.year)),Math.max(max,yearIndex(timeline.year))];
-}
-function timelineChanges(){
-  const [min,max]=timelineBounds(), points=new Set([min,max]);
-  state.layers.filter(l=>hasPeriod(l)&&layerMainVisible(l)).forEach(l=>{
-    const [a,b]=layerPeriod(l);
-    if(a!==null)points.add(yearIndex(a));
-    if(b!==null&&yearIndex(b)<max)points.add(yearIndex(b)+1);
-  });
-  return [...points].sort((a,b)=>a-b);
-}
-function updateTimelineUI(){
-  const bar=$('history-timeline'); if(!bar) return;
-  bar.classList.toggle('hidden',!isHistory());
-  if(!isHistory())return;
-  const [min,max]=timelineBounds(), i=yearIndex(timeline.year);
-  const range=$('history-year-range');range.min=min;range.max=max;range.value=i;
-  range.disabled=!timeline.enabled||min===max;
-  $('history-year-label').textContent=timeline.enabled?formatYear(timeline.year):'全時代';
-  if(document.activeElement!==$('history-year-number')) $('history-year-number').value=timeline.year;
-  $('history-years').classList.toggle('hidden',!timeline.enabled);
-  $('history-toggle').textContent=timeline.enabled?'全時代を表示':'年代で表示';
-  $('history-toggle').setAttribute('aria-pressed',String(timeline.enabled));
-  $('history-play').textContent=timeline.timer?'一時停止':'再生';
-  $('history-prev').disabled=!timeline.enabled||!timelineChanges().some(x=>x<i);
-  $('history-next').disabled=!timeline.enabled||!timelineChanges().some(x=>x>i);
-  $('history-play').disabled=!timeline.enabled||timelineChanges().length<2;
-  $('history-range-start').textContent=formatYear(indexYear(min));
-  $('history-range-end').textContent=formatYear(indexYear(max));
-}
-function persistTimeline(){
-  try{localStorage.setItem('wn-history-timeline-v1',JSON.stringify({enabled:timeline.enabled,year:timeline.year}));}catch{}
-}
-function stopTimeline(){
-  if(timeline.timer!==null){clearInterval(timeline.timer);timeline.timer=null;}
-  updateTimelineUI();
-}
-function changeTimeline(year,enabled=timeline.enabled){
-  if(!isHistory()||!validHistoryYear(year))return;
-  abortGesture();finalizeText();
-  // Finish pending memo edits before hiding their owning layers.
-  if(['pin','note'].includes(state.panel))closeMemo();
-  timeline.year=year;timeline.enabled=enabled;persistTimeline();
-  const scroll=$('layer-list').scrollTop;
-  refreshLayerVisibility();$('layer-list').scrollTop=scroll;updateTimelineUI();syncDock();
-}
-function timelineStep(direction,wrap=false){
-  const now=yearIndex(timeline.year), points=timelineChanges();
-  const next=direction>0?points.find(x=>x>now):points.slice().reverse().find(x=>x<now);
-  if(next===undefined){if(wrap&&points[0]!==now)changeTimeline(indexYear(points[0]),true);else stopTimeline();return;}
-  changeTimeline(indexYear(next),true);
-}
-function bindTimeline(){
-  $('history-toggle').onclick=()=>{
-    stopTimeline();
-    const dated=state.layers.filter(l=>hasPeriod(l)&&layerMainVisible(l));
-    let year=timeline.year;
-    if(!timeline.enabled&&dated.length&&!dated.some(l=>{const[a,b]=layerPeriod(l);return(a===null||year>=a)&&(b===null||year<=b);})){
-      const dates=dated.flatMap(l=>layerPeriod(l)).filter(y=>y!==null);
-      if(dates.length)year=Math.min(...dates);
-    }
-    changeTimeline(year,!timeline.enabled);
-  };
-  $('history-year-range').oninput=e=>{stopTimeline();changeTimeline(indexYear(+e.target.value),true);};
-  $('history-year-form').onsubmit=e=>{
-    e.preventDefault();stopTimeline();
-    const el=$('history-year-number'), year=Number(el.value);
-    if(!validHistoryYear(year)){showToast('紀元前はマイナス、紀元後はプラスで入力（0年はありません）');return;}
-    el.blur();changeTimeline(year,true);
-  };
-  $('history-prev').onclick=()=>{stopTimeline();timelineStep(-1);};
-  $('history-next').onclick=()=>{stopTimeline();timelineStep(1);};
-  $('history-play').onclick=()=>{
-    if(timeline.timer){stopTimeline();return;}
-    if(!timeline.enabled)return;
-    if(!timelineChanges().some(x=>x>yearIndex(timeline.year)))changeTimeline(indexYear(timelineChanges()[0]),true);
-    timeline.timer=setInterval(()=>{if(!isHistory()||st.quizPlaying||document.hidden||$('layer-options-dialog').open||$('layer-import-dialog').open){stopTimeline();return;}timelineStep(1);},1100);
-    updateTimelineUI();
-  };
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)stopTimeline();});
-}
-let optionsLayer=null;
+// ---- Layer opacity (also available while viewing) ----
+let optionsLayer=null, optionsOpacity=1;
 function openLayerOptions(layer){
-  stopTimeline();optionsLayer=layer;
-  const dlg=$('layer-options-dialog'), [a,b]=layerPeriod(layer);
+  if(!layer||!state.layers.includes(layer)||sync.pulling)return;
+  abortGesture();finalizeText();
+  optionsLayer=layer;optionsOpacity=layerOpacity(layer);
   $('layer-options-name').textContent=layer.name;
-  $('layer-opacity').value=Math.round(layerOpacity(layer)*100);
+  $('layer-opacity').value=Math.round(optionsOpacity*100);
   $('layer-opacity-value').textContent=$('layer-opacity').value+'%';
-  $('layer-start-year').value=a??'';$('layer-end-year').value=b??'';
-  $('layer-date-fields').classList.toggle('hidden',!isHistory());
-  $('layer-options-form').classList.toggle('hidden',!state.edit);
-  $('layer-options-read').classList.toggle('hidden',state.edit);
-  $('layer-options-read').textContent=(isHistory()?periodLabel(layer)+' ・ ':'')+Math.round(layerOpacity(layer)*100)+'%';
-  $('layer-options-error').textContent='';
-  dlg.showModal();
-}
-function readYearField(id){
-  const raw=$(id).value.trim();
-  if(!raw)return null;
-  const n=Number(raw);
-  if(!validHistoryYear(n))throw Error('年は整数で入力してください（紀元前は負数、0年なし）');
-  return n;
+  $('layer-options-dialog').showModal();
 }
 function bindLayerOptions(){
-  $('layer-opacity').oninput=e=>$('layer-opacity-value').textContent=e.target.value+'%';
-  $('layer-options-close').onclick=()=>$('layer-options-dialog').close();
-  $('layer-options-export').onclick=()=>{if(optionsLayer&&state.layers.includes(optionsLayer))exportLayerBundle([optionsLayer]);};
-  $('layer-options-form').onsubmit=e=>{
-    e.preventDefault();
+  const dlg=$('layer-options-dialog'),range=$('layer-opacity');
+  range.oninput=()=>{
     const layer=optionsLayer;
-    if(!state.edit||!state.layers.includes(layer)||sync.pulling)return;
-    try{
-      const [oldA,oldB]=layerPeriod(layer);
-      const a=isHistory()?readYearField('layer-start-year'):oldA,b=isHistory()?readYearField('layer-end-year'):oldB;
-      if(a!==null&&b!==null&&a>b)throw Error('終了年は開始年以降にしてください');
-      const before={opacity:layerOpacity(layer),startYear:oldA,endYear:oldB}, after={opacity:+$('layer-opacity').value/100,startYear:a,endYear:b};
-      abortGesture();finalizeText();
-      perform({label:'レイヤー設定の変更',undo(){Object.assign(layer,before);},redo(){Object.assign(layer,after);}});
-      $('layer-options-dialog').close();
-    }catch(err){$('layer-options-error').textContent=err.message;}
+    if(!layer||!state.layers.includes(layer)||sync.pulling)return;
+    const value=clamp(Number(range.value)/100,0,1);
+    $('layer-opacity-value').textContent=Math.round(value*100)+'%';
+    if(value===layerOpacity(layer))return;
+    layer.opacity=value;refreshLayerVisibility();saveSoon();
   };
-}
-const BUNDLE_FORMAT='world-notes-layer-bundle', BUNDLE_VERSION=1;
-function exportLayerBundle(layers,folder=null){
-  if(!layers.length){showToast('書き出せるレイヤーがありません');return;}
-  finalizeText();
-  // Include only the selected layers, their associated pins and (for folder export) one folder.
-  const bundle={format:BUNDLE_FORMAT,version:BUNDLE_VERSION,mode:state.mode,
-    folders:folder?[{id:folder.id,name:folder.name,color:folder.color,visible:folder.visible!==false}]:[],
-    layers:layers.map(l=>({...l,folderId:folder?folder.id:null,opacity:layerOpacity(l),startYear:layerPeriod(l)[0],endYear:layerPeriod(l)[1],
-      pins:state.pins.filter(p=>p.layerId===l.id).map(({layerId,...p})=>p)}))};
-  const json=JSON.stringify(bundle,(k,v)=>k.startsWith('_')?undefined:v,2);
-  const url=URL.createObjectURL(new Blob([json],{type:'application/json'}));
-  const a=document.createElement('a');
-  a.download=(folder?.name||layers[0].name).replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').slice(0,80)+'.layer.json';
-  a.href=url;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);
-}
-const layerImportError = msg => {throw Error(msg);};
-function importText(v,max=10000){return typeof v==='string'?v.slice(0,max):'';}
-function importColor(v,fallback=FILL_DEFAULT){
-  return typeof v==='string'&&/^#[a-fA-F0-9]{6}$/.test(v)?v:fallback;
-}
-function importNumber(v,min,max,field){
-  if(typeof v!=='number'||!Number.isFinite(v)||v<min||v>max)layerImportError(field+' の数値が不正です');
-  return v;
-}
-function importArray(v,field,max=50000){
-  if(v===undefined||v===null)return [];
-  if(!Array.isArray(v)||v.length>max)layerImportError(field+' の配列が不正、または大きすぎます');
-  return v;
-}
-function importPoints(v,min,field,map=false){
-  const a=importArray(v,field,200000);
-  if(a.length<min)layerImportError(field+' の座標数が不足しています');
-  return a.map(p=>{
-    if(!Array.isArray(p)||p.length!==2)layerImportError(field+' の座標は [経度, 緯度] で指定してください');
-    return [importNumber(p[0],map?-1:-180,map?W+1:180,field),importNumber(p[1],map?-1:-85.1,map?W+1:85.1,field)];
+  $('layer-options-close').onclick=() => dlg.close();
+  $('layer-options-form').onsubmit=e=>{e.preventDefault();dlg.close();};
+  dlg.addEventListener('close',()=>{
+    const layer=optionsLayer, before=optionsOpacity;optionsLayer=null;
+    if(!layer||!state.layers.includes(layer))return;
+    const after=layerOpacity(layer);
+    if(before!==after){
+      rememberAction({label:'不透明度の変更',undo(){layer.opacity=before;},redo(){layer.opacity=after;}});
+      save();
+    }
   });
 }
-function importPosition(o){return {lon:importNumber(o.lon,-180,180,'経度'),lat:importNumber(o.lat,-85.1,85.1,'緯度')};}
-function importObject(o,field){
-  if(!o||typeof o!=='object'||Array.isArray(o))layerImportError(field+' の形式が不正です');
-  return o;
+
+// ---- Independent history yearbook ----
+let chronologyOpen=false, chronologyEditingYear=null;
+const chronologyCollapsed=new Set(), chronologyExpanded=new Set();
+function closeChronology(){
+  chronologyOpen=false;
+  const root=$('chronology-tab'), panel=$('chronology-panel'), toggle=$('chronology-toggle');
+  if(root)root.classList.remove('expanded');
+  if(panel)panel.classList.add('hidden');
+  if(toggle)toggle.setAttribute('aria-expanded','false');
 }
-function freshImportLayer(raw){
-  importObject(raw,'レイヤー');
-  if(!importText(raw.name,100).trim())layerImportError('レイヤー名がありません');
-  for(const k of ['startYear','endYear'])if(raw[k]!=null&&!validHistoryYear(raw[k]))layerImportError(raw.name+'：年代が不正です（0年なし）');
-  if(raw.startYear!=null&&raw.endYear!=null&&raw.startYear>raw.endYear)layerImportError(raw.name+'：開始年が終了年より後です');
-  const l=blankLayer(importText(raw.name,100).trim());
-  Object.assign(l,{visible:raw.visible!==false,opacity:raw.opacity==null?1:importNumber(raw.opacity,0,1,'opacity'),startYear:raw.startYear??null,endYear:raw.endYear??null});
-  const parts=new Map();
-  l.mergeParts=importArray(raw.mergeParts,'mergeParts',500).map(p=>{
-    importObject(p,'統合情報');
-    if(typeof p.id!=='string'||parts.has(p.id))layerImportError('統合情報が不正です');
-    const id='MP'+uid();parts.set(p.id,id);return {id,visible:p.visible!==false};
-  });
-  if(!l.mergeParts.length)delete l.mergeParts;
-  const part=o=>{if(o.mergePart==null)return {};if(!parts.has(o.mergePart))layerImportError('統合情報が見つかりません');return {mergePart:parts.get(o.mergePart)};};
-  l.strokes=importArray(raw.strokes,'strokes').map(o=>{
-    importObject(o,'落書き');
-    if(!['pen','eraser'].includes(o.type))layerImportError('不明な落書き形式です');
-    const next={type:o.type,pts:importPoints(o.pts,2,'strokes.pts'),width:importNumber(o.width,0.00001,1000,'線幅'),color:importColor(o.color),above:o.above!==false,land:!!o.land,...part(o)};
-    if(o.mapPts!=null)next.mapPts=importPoints(o.mapPts,2,'mapPts',true);
-    if(['hachure','ridge','arrow'].includes(o.kind))next.kind=o.kind;
-    if(Number.isFinite(o.ang))next.ang=o.ang;
-    if(Number.isFinite(o.hl)&&o.hl>0&&o.hl<=1000)next.hl=o.hl;
-    if(Array.isArray(o.mergeEraseParts))next.mergeEraseParts=o.mergeEraseParts.map(k=>parts.get(k)).filter(Boolean);
-    return next;
-  });
-  l.fills=importArray(raw.fills,'fills').map(o=>{
-    importObject(o,'塗り');
-    if(!['country','lasso','territory'].includes(o.kind))layerImportError('不明な塗り形式です');
-    const keys=importArray(o.keys|| (o.country?[o.country]:[]),'国コード',500).map(k=>{
-      if(typeof k!=='string'||k.length>100)layerImportError('国コードが不正です');return k;
+function setChronologyOpen(on){
+  if(!on){closeChronology();return;}
+  if(!isHistory()||state.panel||st.quizPlaying)return;
+  setQuickLayersOpen(false);
+  chronologyOpen=true;renderChronology();
+}
+function chronologyButton(label, cls, click, aria){
+  const b=document.createElement('button');b.type='button';b.className=cls;b.textContent=label;b.onclick=click;
+  if(aria)b.setAttribute('aria-label',aria);return b;
+}
+function renderChronology(){
+  const root=$('chronology-tab'), panel=$('chronology-panel'), toggle=$('chronology-toggle'), list=$('chronology-list');
+  if(!root||!panel||!list)return;
+  const visible=isHistory();
+  root.classList.toggle('hidden',!visible);
+  if(!visible||state.panel||st.quizPlaying)closeChronology();
+  root.classList.toggle('expanded',chronologyOpen);
+  toggle.setAttribute('aria-expanded',String(chronologyOpen));
+  panel.classList.toggle('hidden',!chronologyOpen);
+  $('chronology-add').classList.toggle('hidden',!state.edit);
+  if(!chronologyOpen)return;
+  const scroll=list.scrollTop;
+  list.replaceChildren();
+  const groups=new Map();
+  for(const entry of state.chronology){
+    const century=chronologyCentury(entry.year);
+    if(!groups.has(century))groups.set(century,[]);
+    groups.get(century).push(entry);
+  }
+  if(!groups.size){
+    const empty=document.createElement('p');empty.className='chronology-empty';empty.textContent='登録なし';list.append(empty);
+  }
+  for(const [century,entries] of groups){
+    const group=document.createElement('section');group.className='chronology-century';
+    const collapsed=chronologyCollapsed.has(century);
+    const head=chronologyButton(chronologyCenturyLabel(century),'chronology-century-heading',()=>{
+      if(chronologyCollapsed.has(century))chronologyCollapsed.delete(century);else chronologyCollapsed.add(century);
+      renderChronology();
     });
-    if(o.kind!=='territory'&&!keys.length)layerImportError('国塗りには keys が必要です');
-    if(o.kind!=='territory'&&dataReady&&!keys.some(k=>byKey.has(k)))layerImportError('塗りの国コードが地図に見つかりません: '+keys.join(', '));
-    const pattern=PATTERNS.some(p=>p.id===o.pattern)?o.pattern:null;
-    const solid=o.solid===true||(o.kind==='territory'&&o.solid!==false&&!pattern);
-    if(!solid&&!pattern)layerImportError('塗りつぶしまたは模様を指定してください');
-    const next={id:'F'+uid(),kind:o.kind,keys,pattern,solid,solidColor:importColor(o.solidColor||o.color),color:importColor(o.color),above:!!o.above,...part(o)};
-    if(keys.length)next.country=keys[0];
-    if(o.kind!=='country'){
-      next.pts=importPoints(o.pts,3,'fills.pts');
-      if(o.mapPts!=null)next.mapPts=importPoints(o.mapPts,3,'mapPts',true);
-      if(o.kind==='territory'){
-        next.landOnly=o.landOnly!==false;
-        next.holes=importArray(o.holes,'holes',1000).map(r=>importPoints(r,3,'hole'));
+    head.setAttribute('aria-expanded',String(!collapsed));
+    const arrow=document.createElement('span');arrow.className='chronology-chevron';arrow.textContent=collapsed?'▸':'▾';arrow.setAttribute('aria-hidden','true');head.append(arrow);
+    group.append(head);
+    if(!collapsed)for(const entry of entries){
+      const row=document.createElement('div');row.className='chronology-year-row';row.dataset.year=String(entry.year);
+      const date=document.createElement('strong');date.className='chronology-year';date.textContent=chronologyYearLabel(entry.year);
+      const main=document.createElement('div');main.className='chronology-event-body';
+      if(entry.events.length>1){
+        const expanded=chronologyExpanded.has(entry.year);
+        const first=chronologyButton('','chronology-event-toggle',()=>{
+          if(chronologyExpanded.has(entry.year))chronologyExpanded.delete(entry.year);else chronologyExpanded.add(entry.year);
+          renderChronology();
+        },chronologyYearLabel(entry.year)+'の出来事 '+entry.events.length+'件');
+        first.setAttribute('aria-expanded',String(expanded));
+        const preview=document.createElement('span');preview.className='chronology-event-preview';preview.textContent=entry.events[0];first.append(preview);
+        const count=document.createElement('span');count.className='chronology-event-count';count.textContent=entry.events.length+'件 '+(expanded?'▾':'▸');first.append(count);
+        main.append(first);
+        if(expanded){
+          const ul=document.createElement('ul');ul.className='chronology-events';
+          for(const value of entry.events.slice(1)){const li=document.createElement('li');li.textContent=value;ul.append(li);}
+          main.append(ul);
+        }
+      }else{
+        const text=document.createElement('div');text.className='chronology-single-event';text.textContent=entry.events[0];main.append(text);
       }
+      row.append(date,main);
+      if(state.edit)row.append(chronologyButton('✎','chronology-edit',()=>openChronologyEditor(entry.year),chronologyYearLabel(entry.year)+'を編集'));
+      group.append(row);
     }
-    return next;
-  });
-  l.texts=importArray(raw.texts,'texts').map(o=>{
-    importObject(o,'文字');const text=importText(o.text);
-    if(!text.trim())layerImportError('空の文字があります');
-    return {id:'T'+uid(),...importPosition(o),text,color:importColor(o.color),size:importNumber(o.size,0.001,1000,'文字サイズ'),rot:Number.isFinite(o.rot)?o.rot%360:0,...part(o)};
-  });
-  l.notes=importArray(raw.notes,'notes').map(o=>{
-    importObject(o,'メモ');const text=importText(o.text,100000);if(!text.trim())layerImportError('空のメモがあります');
-    return {id:'N'+uid(),...importPosition(o),text,...part(o)};
-  });
-  l.stamps=importArray(raw.stamps,'stamps').map(o=>{
-    importObject(o,'スタンプ');
-    if(isHistory())layerImportError('世界史モードはスタンプに対応していません。地理モードで読み込んでください');
-    if(!Object.hasOwn(STAMP_BY,o.type))layerImportError('不明なスタンプです');
-    return {id:'S'+uid(),...importPosition(o),type:o.type,size:importNumber(o.size,0.001,1000,'スタンプサイズ'),above:o.above!==false,top:o.top===undefined?STAMP_BY[o.type].cat==='ind':!!o.top,...part(o)};
-  });
-  const pins=importArray(raw.pins,'pins').map(o=>{
-    importObject(o,'ピン');
-    if(!importText(o.title).trim()&&!importText(o.memo).trim())layerImportError('空のピンがあります');
-    return {id:'P'+uid(),layerId:l.id,...importPosition(o),title:importText(o.title,1000),memo:importText(o.memo,100000),
-      kind:o.kind==='capital'?'capital':isHistory()&&o.kind==='ruin'?'ruin':'normal',largestCity:!isHistory()&&!!o.largestCity,primateCity:!isHistory()&&!!o.primateCity};
-  });
-  return {layer:l,pins};
-}
-function bundleSources(d){
-  importObject(d,'JSON');
-  if(d.format===BUNDLE_FORMAT){
-    if(d.version!==BUNDLE_VERSION)layerImportError('このレイヤーJSONのバージョンには対応していません');
-    if(!['geo','history'].includes(d.mode))layerImportError('mode は geo または history を指定してください');
-    return [{mode:d.mode,block:d}];
+    list.append(group);
   }
-  if(Array.isArray(d.layers)){
-    const sources=[{mode:'geo',block:d}];
-    if(Array.isArray(d.history?.layers))sources.push({mode:'history',block:d.history});
-    return sources;
-  }
-  layerImportError('レイヤーJSONまたは WORLD NOTES のバックアップを指定してください');
+  list.scrollTop=scroll;
 }
-let pendingLayerImport=null;
-function makeImportPreview(i){
-  const source=pendingLayerImport.sources[i]; if(!source)return;
-  const block=source.block, list=$('layer-import-list');list.replaceChildren();
-  const layers=importArray(block.layers,'layers',1000),folders=importArray(block.folders,'folders',1000),pins=importArray(block.pins,'pins');
-  pendingLayerImport.entries=layers.map((raw,j)=>{
-    importObject(raw,'レイヤー');
-    const folder=folders.find(f=>f&&f.id===raw.folderId);
-    const input=document.createElement('input');input.type='checkbox';input.checked=pendingLayerImport.portable||layers.length===1;
-    const label=document.createElement('label');label.className='layer-import-entry';
-    const body=document.createElement('span');
-    const name=document.createElement('strong');name.textContent=(folder?folder.name+' / ':'')+(raw.name||'無題');
-    const meta=document.createElement('small');meta.textContent=periodLabel(raw)+' ・ '+Math.round(layerOpacity(raw)*100)+'%';
-    body.append(name,meta);label.append(input,body);list.append(label);
-    return {raw:{...raw,pins:Array.isArray(raw.pins)?raw.pins:pins.filter(p=>p&&typeof raw.id==='string'&&p.layerId===raw.id)},input,folder};
-  });
-  $('layer-import-target').textContent=(isHistory()?'世界史':'地理')+'モードへ新規追加';
-  $('layer-import-autotime-row').classList.toggle('hidden',!isHistory());
-  $('layer-import-autotime').checked=isHistory()&&pendingLayerImport.entries.some(e=>e.input.checked&&hasPeriod(e.raw));
-  $('layer-import-error').textContent='';
+function addChronologyInput(value='',focus=false){
+  const row=document.createElement('div');row.className='chronology-draft-row';
+  const input=document.createElement('textarea');input.className='chronology-event-input';input.placeholder='出来事';input.setAttribute('aria-label','出来事');input.rows=2;input.maxLength=5000;input.value=value;
+  const remove=chronologyButton('×','chronology-remove-event',()=>{
+    if($('chronology-draft-events').children.length>1)row.remove();else input.value='';
+  },'この出来事を削除');
+  row.append(input,remove);$('chronology-draft-events').append(row);
+  if(focus)input.focus();
 }
-async function readLayerFile(file){
-  const head=new Uint8Array(await file.slice(0,2).arrayBuffer());
-  if(head[0]!==0x1f||head[1]!==0x8b)return JSON.parse(await file.text());
-  if(typeof DecompressionStream!=='function')throw Error('このブラウザはGZIPに対応していません。JSONに展開してから取り込んでください');
-  const reader=file.stream().pipeThrough(new DecompressionStream('gzip')).getReader();
-  const decoder=new TextDecoder();let text='',size=0;
-  try{
-    while(true){
-      const {value,done}=await reader.read();if(done)break;
-      size+=value.byteLength;if(size>25*1024*1024){await reader.cancel();throw Error('展開後のJSONが25MBを超えています');}
-      text+=decoder.decode(value,{stream:true});
-    }
-    text+=decoder.decode();return JSON.parse(text);
-  }finally{reader.releaseLock();}
+function openChronologyEditor(year=null){
+  if(!isHistory()||!state.edit||sync.pulling)return;
+  const entry=state.chronology.find(e=>e.year===year);chronologyEditingYear=entry?entry.year:null;
+  $('chronology-editor-title').textContent=entry?'出来事を編集':'出来事を追加';
+  $('chronology-era').value=entry?.year<0?'bce':'ce';
+  $('chronology-year-input').value=entry?Math.abs(entry.year):'';
+  $('chronology-draft-events').replaceChildren();
+  for(const event of entry?.events||[''])addChronologyInput(event);
+  $('chronology-delete-year').classList.toggle('hidden',!entry);
+  $('chronology-editor-error').textContent='';
+  $('chronology-editor').showModal();
 }
-async function openLayerImport(file){
-  if(!file||!state.edit)return;
-  stopTimeline();
-  const mode=state.mode;
-  try{
-    if(file.size>25*1024*1024)throw Error('25MBを超えるファイルは分割してください');
-    const d=await readLayerFile(file);
-    if(state.mode!==mode||!state.edit)throw Error('取り込み先のモードが切り替わりました');
-    const sources=bundleSources(d);pendingLayerImport={sources,portable:d.format===BUNDLE_FORMAT,target:mode};
-    const select=$('layer-import-source');select.replaceChildren(...sources.map((x,i)=>new Option(x.mode==='history'?'世界史':'地理',i)));
-    const i=Math.max(0,sources.findIndex(x=>x.mode===state.mode));select.value=i;
-    makeImportPreview(i);$('layer-import-dialog').showModal();
-  }catch(e){showToast('取り込み失敗：'+e.message);}
+function commitChronology(next,label){
+  const before=state.chronology, after=cleanChronology(next);
+  if(JSON.stringify(before)===JSON.stringify(after))return;
+  state.chronology=after;
+  rememberAction({label,undo(){state.chronology=before;},redo(){state.chronology=after;}});
+  renderChronology();save();
 }
-function bindLayerImport(){
-  $('btn-import-layer').onclick=()=>$('file-import-layer').click();
-  $('file-import-layer').onchange=e=>{const file=e.target.files[0];e.target.value='';openLayerImport(file);};
-  $('layer-import-close').onclick=()=>$('layer-import-dialog').close();
-  $('layer-import-all').onclick=()=>{pendingLayerImport?.entries.forEach(x=>x.input.checked=true);};
-  $('layer-import-none').onclick=()=>{pendingLayerImport?.entries.forEach(x=>x.input.checked=false);};
-  $('layer-import-source').onchange=e=>{try{makeImportPreview(+e.target.value);}catch(err){$('layer-import-error').textContent=err.message;}};
-  $('layer-import-dialog').addEventListener('close',()=>{pendingLayerImport=null;});
-  $('layer-import-apply').onclick=()=>{
-    try{
-      if(!state.edit||!pendingLayerImport||pendingLayerImport.target!==state.mode||sync.pulling||sync.busy||localReadFailed)throw Error('同期または編集状態を確認してください');
-      const entries=pendingLayerImport.entries.filter(x=>x.input.checked);
-      if(!entries.length)throw Error('レイヤーを選択してください');
-      // Validate every selected item before modifying any current data.
-      const parsed=entries.map(e=>({...freshImportLayer(e.raw),sourceFolder:e.folder}));
-      const existingNames=new Set([...state.folders,...state.layers].map(l=>l.name));
-      const unique=name=>{let n=name,i=2;while(existingNames.has(n))n=name+' ('+(i++)+')';existingNames.add(n);return n;};
-      const folderMap=new Map(), newFolders=[], newOrder=[];
-      for(const e of parsed){
-        if(e.sourceFolder){
-          const key=e.sourceFolder.id;
-          if(!folderMap.has(key)){
-            const f=blankFolder(unique(importText(e.sourceFolder.name,100)||'取り込みフォルダ'));
-            f.visible=e.sourceFolder.visible!==false;f.color=folderColor(e.sourceFolder.color);
-            folderMap.set(key,f);newFolders.push(f);newOrder.push({t:'folder',id:f.id});
-          }
-          e.layer.folderId=folderMap.get(key).id;
-        }else newOrder.push({t:'layer',id:e.layer.id});
-        e.layer.name=unique(e.layer.name);
-      }
-      abortGesture();finalizeText();
-      const before=layerLayoutSnapshot();
-      state.layers.unshift(...parsed.map(e=>e.layer));state.folders.unshift(...newFolders);
-      state.order.unshift(...newOrder);state.pins.push(...parsed.flatMap(e=>e.pins));
-      state.activeLayerId=parsed[0].layer.id;state.selectedFolderId=null;syncLayersZOrder();
-      commitLayerLayout(before,'レイヤーの取り込み');
-      const dated=parsed.filter(e=>hasPeriod(e.layer));
-      if(isHistory()&&$('layer-import-autotime').checked&&dated.length){
-        const years=dated.flatMap(e=>layerPeriod(e.layer)).filter(y=>y!==null);
-        if(years.length){changeTimeline(Math.min(...years),true);const first=parsed.find(e=>layerEffectivelyVisible(e.layer));if(first){state.activeLayerId=first.layer.id;renderLayers();}}
-      }
-      $('layer-import-dialog').close();
-      if(save())showToast(parsed.length+'件のレイヤーを追加しました');
-      else showToast('追加しましたが保存に失敗しました。取り消すかバックアップを出力してください');
-    }catch(err){$('layer-import-error').textContent=err.message;}
+function bindChronology(){
+  const dlg=$('chronology-editor');
+  $('chronology-toggle').onclick=()=>setChronologyOpen(!chronologyOpen);
+  $('chronology-add').onclick=()=>openChronologyEditor();
+  $('chronology-editor-close').onclick=()=>dlg.close();
+  $('chronology-add-event').onclick=()=>addChronologyInput('',true);
+  $('chronology-editor-form').onsubmit=e=>{
+    e.preventDefault();if(!state.edit||!isHistory()||sync.pulling)return;
+    const number=Number($('chronology-year-input').value);
+    const year=number*($('chronology-era').value==='bce'?-1:1);
+    const events=[...$('chronology-draft-events').querySelectorAll('textarea')].map(x=>x.value.trim()).filter(Boolean);
+    if(!Number.isInteger(number)||number<1||!validChronologyYear(year)){$('chronology-editor-error').textContent='有効な年を入力してください';return;}
+    if(!events.length){$('chronology-editor-error').textContent='出来事を入力してください';return;}
+    const next=state.chronology.filter(x=>x.year!==chronologyEditingYear).concat([{year,events}]);
+    chronologyCollapsed.delete(chronologyCentury(year));
+    if(events.length>1||next.filter(x=>x.year===year).length>1)chronologyExpanded.add(year);
+    commitChronology(next,chronologyEditingYear===null?'出来事の追加':'出来事の編集');
+    dlg.close();
+    requestAnimationFrame(()=>{const row=$('chronology-list').querySelector('[data-year="'+year+'"]');row?.scrollIntoView({block:'nearest'});});
   };
+  $('chronology-delete-year').onclick=()=>{
+    if(!state.edit||!isHistory()||chronologyEditingYear===null||sync.pulling)return;
+    if(!confirm(chronologyYearLabel(chronologyEditingYear)+'の出来事をすべて削除しますか？'))return;
+    commitChronology(state.chronology.filter(e=>e.year!==chronologyEditingYear),'出来事の削除');dlg.close();
+  };
+  dlg.addEventListener('close',()=>{chronologyEditingYear=null;});
+  const resetView=()=>{closeChronology();chronologyCollapsed.clear();chronologyExpanded.clear();};
+  window.addEventListener('pagehide',resetView);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)resetView();});
 }
 
 function bind() {
-bindTimeline();bindLayerOptions();bindLayerImport();
+bindLayerOptions();bindChronology();
 initWorkExtras();
 bindSizeTickDrag();
 $('map-mode-switch').addEventListener('click', e => { const b = e.target.closest('button[data-mode]'); if (b) switchMode(b.dataset.mode); });
@@ -8063,16 +7876,16 @@ $('sync-overwrite-at').textContent = at > 0 && Number.isFinite(at) ? '最終上�
 // v86: server-confirmed revision, atomic whole-snapshot replacement, 10 backup slots.
 const dirty = () => lsGet('wn-sync-dirty','0') === '1';
 const modeHasData = m => m.pins.length || Object.keys(m.countries).length || m.folders.length || m.layers.length > 1 || m.layers.some(l => l.strokes.length || l.fills.length || l.stamps.length || l.texts.length || l.notes.length);
-const hasLocalData = () => lsGet('wn-pristine','0') !== '1' && (dirty() || !!lsGetSafe(KEY) || modeHasData(geography()) || modeHasData(history()) || Object.values(state.rankings).some(e => e.items.length));
+const hasLocalData = () => lsGet('wn-pristine','0') !== '1' && (dirty() || !!lsGetSafe(KEY) || modeHasData(geography()) || modeHasData(history()) || state.chronology.length || Object.values(state.rankings).some(e => e.items.length));
 function comparableSnapshot(d) {
-const clean=(x,path=[])=>{if(Array.isArray(x))return x.map((v)=>clean(v,path));if(x&&typeof x==='object'){const o={};for(const k of Object.keys(x).sort()){if(k==='_bb'||(k==='open'&&path.at(-1)==='folders'))continue;o[k]=clean(x[k],[...path,k]);}return o;}return x;};
-return JSON.stringify(clean({...d, quizMissCounts:cleanQuizMissCounts(d.quizMissCounts)}));
+const clean=(x,path=[])=>{if(Array.isArray(x))return x.map((v)=>clean(v,path));if(x&&typeof x==='object'){const o={};for(const k of Object.keys(x).sort()){if(k==='_bb'||(k==='open'&&path.at(-1)==='folders')||((k==='startYear'||k==='endYear')&&path.at(-1)==='layers'))continue;o[k]=clean(x[k],[...path,k]);}return o;}return x;};
+return JSON.stringify(clean({...d, history:{...(d.history||{}),chronology:cleanChronology(d.history?.chronology)}, quizMissCounts:cleanQuizMissCounts(d.quizMissCounts)}));
 }
-function snapshotSummary(d){return `地理：国メモ ${Object.keys(d.countries||{}).length}か国・ピン ${(d.pins||[]).length}・レイヤー ${(d.layers||[]).length} ／ 世界史：国メモ ${Object.keys(d.history?.countries||{}).length}か国・ピン ${(d.history?.pins||[]).length}・レイヤー ${(d.history?.layers||[]).length}`;}
+function snapshotSummary(d){return `地理：国メモ ${Object.keys(d.countries||{}).length}か国・ピン ${(d.pins||[]).length}・レイヤー ${(d.layers||[]).length} ／ 世界史：国メモ ${Object.keys(d.history?.countries||{}).length}か国・ピン ${(d.history?.pins||[]).length}・レイヤー ${(d.history?.layers||[]).length}・年表 ${chronologyCount(d.history?.chronology)}件`;}
 function offerSyncChoice(h,d,message){sync.conflict=true;sync.choice={rev:h?.rev||0,local:snapshotSummary(fullPayload()),cloud:d?snapshotSummary(d)+' ／ 保存 '+new Date(h.at||h.rev).toLocaleString('ja-JP'):'クラウドに保存なし',localSig:signature()};setSyncStatus('conflict',message);}
 function adoptRevision(h){sync.rev=h.rev;sync.lastN=h.n;localStorage.setItem('wn-sync-rev',String(h.rev));localStorage.setItem('wn-sync-dirty','0');localStorage.setItem('wn-pristine','0');sync.conflict=false;sync.choice=null;setSyncStatus('ok',hhmm());}
 async function chooseSyncSide(side){const c=sync.choice;if(!c||sync.busy)return;await syncNow(true,side==='cloud',side==='local',c);}
-const remoteBlocked = () => !!cur || !!lasso || !!state.textSel || ptrs.size > 0 || (g && g.type !== 'none') || (state.edit && ['pin','country','note'].includes(state.panel));
+const remoteBlocked = () => $('chronology-editor')?.open || $('layer-options-dialog')?.open || !!cur || !!lasso || !!state.textSel || ptrs.size > 0 || (g && g.type !== 'none') || (state.edit && ['pin','country','note'].includes(state.panel));
 function markDirty() { sync.ver++; localStorage.setItem('wn-sync-dirty','1'); localStorage.setItem('wn-pristine','0'); refreshSaveStatus(); }
 function queueSync() {
 if (!sync.on || !sync.initialized || !dirty() || sync.busy || sync.pulling || sync.conflict || localReadFailed) return;
@@ -8129,9 +7942,13 @@ const lost=Object.keys(a.countries||{}).filter(k=>!(k in (b.countries||{}))); if
 for(const [key,name] of [['pins','ピン'],['layers','レイヤー'],['folders','フォルダ']]) {
 const ids=new Set((b[key]||[]).map(x=>x.id)); const gone=(a[key]||[]).filter(x=>!ids.has(x.id)); if(gone.length)out.push(label+' '+name+': '+gone.map(x=>x.name||x.title||x.id).join(', '));
 }}
+const newYears=new Map(cleanChronology(newData.history?.chronology).map(e=>[e.year,new Set(e.events)]));
+const gone=cleanChronology(oldData.history?.chronology).flatMap(e=>e.events.filter(text=>!newYears.get(e.year)?.has(text)).map(text=>chronologyYearLabel(e.year)+' '+text));
+if(gone.length)out.push('世界史 年表: '+gone.slice(0,12).join('、')+(gone.length>12?' ほか'+(gone.length-12)+'件':''));
 return out.length?'\n失われる項目：\n'+out.join('\n'):'';
 }
-function severeLoss(a,b){for(const [x,y] of [[a,b],[a.history||{},b.history||{}]]){for(const [before,after] of [[Object.keys(x.countries||{}).length,Object.keys(y.countries||{}).length],[(x.pins||[]).length,(y.pins||[]).length],[(x.layers||[]).length,(y.layers||[]).length]])if(before>0&&(after===0||(before>=5&&after<before/2)))return true;}return false;}
+function chronologyCount(raw){return cleanChronology(raw).reduce((n,e)=>n+e.events.length,0);}
+function severeLoss(a,b){const ca=chronologyCount(a.history?.chronology), cb=chronologyCount(b.history?.chronology);if(ca>0&&(cb===0||(ca>=5&&cb<ca/2)))return true;for(const [x,y] of [[a,b],[a.history||{},b.history||{}]]){for(const [before,after] of [[Object.keys(x.countries||{}).length,Object.keys(y.countries||{}).length],[(x.pins||[]).length,(y.pins||[]).length],[(x.layers||[]).length,(y.layers||[]).length]])if(before>0&&(after===0||(before>=5&&after<before/2)))return true;}return false;}
 async function push(ref,expected,force=false) {
 activeSession(ref); if(!sync.initialized || !save()) throw Error('端末保存または初期同期が未完了です');
 const v=sync.ver, pushSig=signature(), payload=JSON.parse(JSON.stringify(fullPayload())), encoded=await encodeSnapshot(payload);

@@ -37,9 +37,6 @@ GitHub Pages でそのまま公開可能です。
 
 アプリ本体: 自由に利用・改変してください。
 
-## v116：時代スライダー・レイヤーJSON
+## v117
 
-世界史モードの年代切り替え、描画レイヤーの不透明度調節、レイヤー／フォルダ単位のJSON取り込み・書き出しを追加しました。
-
-詳細: [LAYER-JSON.md](LAYER-JSON.md)  
-動作確認用: [examples/timeline-demo.layer.json](examples/timeline-demo.layer.json)
+世界史モードの年表（世紀別・同年の出来事を折りたたみ表示）と、閲覧中の描画レイヤー不透明度調節に対応しています。
